@@ -10,7 +10,7 @@ Run `node --env-file=.env seed.js` to create two synthetic customers, each with 
 2. Approve, then create and copy the eligible customer's Checkout link. Sharing is manual. No emails are sent.
 3. Complete Stripe test Checkout with a Stripe test card. The dashboard increments only on signed, paid subscription Checkout events matching a recorded campaign session.
 
-For local webhooks, forward `checkout.session.completed` to `localhost:3000/api/stripe/webhook` with Stripe CLI and use its signing secret. On a hosted HTTPS deployment, register the same path as a Stripe sandbox snapshot webhook and use that endpoint's signing secret. Set APP_ORIGIN to the public HTTPS origin, HOST to 0.0.0.0, and MERCHANT_PASSWORD to a strong password. The hosted dashboard uses HTTP Basic with username `merchant`. Use one process and a persistent volume for the state file (override location with CAMPAIGN_STATE_FILE).
+For local webhooks, forward `checkout.session.completed` and `checkout.session.async_payment_succeeded` to `localhost:3000/api/stripe/webhook` with Stripe CLI and use its signing secret. On a hosted HTTPS deployment, register the same path as a Stripe sandbox snapshot webhook and use that endpoint's signing secret. Set APP_ORIGIN to the public HTTPS origin, HOST to 0.0.0.0, and MERCHANT_PASSWORD to a strong password. The hosted dashboard uses HTTP Basic with username `merchant`. Use one process and a persistent volume for the state file (override location with CAMPAIGN_STATE_FILE).
 
 ## Partner UI contract
 

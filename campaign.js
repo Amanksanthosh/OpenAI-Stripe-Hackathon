@@ -147,7 +147,7 @@ export function campaignService(store, stripe, generate, origin) {
       const session = await stripe('/checkout/sessions', {
         method: 'POST', idempotencyKey: `${campaign.id}:${customerId}:${recipient.checkoutAttempt ?? 0}`,
         fields: {
-          mode: 'subscription', customer: customerId, 'payment_method_types[0]': 'card',
+          mode: 'subscription', customer: customerId,
           'line_items[0][price]': recipient.price, 'line_items[0][quantity]': '1',
           'discounts[0][coupon]': campaign.couponId, 'metadata[campaign_id]': campaign.id,
           success_url: origin + '/?checkout=success', cancel_url: origin + '/?checkout=canceled'
@@ -159,7 +159,7 @@ export function campaignService(store, stripe, generate, origin) {
       return { url: session.url };
     }),
     webhook: event => store.run(async campaign => {
-      if (!campaign || event?.livemode !== false || event.type !== 'checkout.session.completed') return;
+      if (!campaign || event?.livemode !== false || !['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) return;
       const session = event.data?.object;
       if (session?.mode !== 'subscription' || session.payment_status !== 'paid' || !session.subscription ||
           session.metadata?.campaign_id !== campaign.id) return;
