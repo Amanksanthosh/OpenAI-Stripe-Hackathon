@@ -63,3 +63,12 @@ td .subtle { display:block; font-size:.82rem; }
 .offer-links li { display:flex; align-items:center; justify-content:space-between; gap:.5rem; border-top:1px solid var(--line); padding:.6rem 0; overflow-wrap:anywhere; }
 @media(max-width:760px) { .workspace { grid-template-columns:1fr; } .steps { display:flex; overflow:auto; } .steps button { padding:.4rem; font-size:.85rem; } .account .tag { display:none; } .section-head,.invoice { align-items:stretch; flex-direction:column; } }
 .offer-links small { display:block; }
+#email-preview { width:min(600px,calc(100% - 2rem)); max-height:calc(100dvh - 2rem); border:1px solid var(--line); border-radius:14px; color:var(--ink); padding:1.3rem; }
+#email-preview::backdrop { background:rgb(23 24 44 / .48); }
+.email-envelope,.email-body { border:1px solid var(--line); border-radius:9px; padding:.8rem 1rem; margin-bottom:.8rem; overflow-wrap:anywhere; }
+.email-envelope { background:#f7f8fc; }
+.email-envelope p { margin:0; }
+.email-envelope strong { display:inline-block; min-width:4.1rem; }
+.email-body p:last-child,#email-status:last-child { margin-bottom:0; }
+.email-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
+.offer-cta { display:inline-block; margin:0 0 .85rem; padding:.48rem .8rem; border-radius:8px; background:var(--accent); color:white; font-weight:650; }

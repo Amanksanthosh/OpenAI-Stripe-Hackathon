@@ -60,11 +60,32 @@
         <div id="billing-options" class="billing-options"></div>
         <p id="billing-estimate" class="callout"></p>
         <div id="billing-preview" class="invoice"><span id="invoice-summary">Check the upcoming test invoice in Stripe.</span><button id="refresh-invoice" type="button" class="secondary">Refresh invoice preview</button></div>
-        <div id="launch-summary" hidden><h3>Campaign results</h3><p id="results"></p><ul id="offer-links" class="offer-links"></ul></div>
+        <div id="launch-summary" hidden><h3>Campaign results</h3><p id="results"></p><h3>Recipient emails</h3><ul id="offer-links" class="offer-links"></ul></div>
         <footer><button type="button" class="secondary" data-next="3">Back</button><button type="button" id="approve">Approve campaign</button></footer>
       </section>
       <p id="notice" class="notice" role="status" hidden></p>
     </div>
   </div>
 </main>
+<dialog id="email-preview" aria-labelledby="email-preview-title">
+  <div class="section-head">
+    <div><h2 id="email-preview-title">Email preview</h2><p>Preview only. No email is sent.</p></div>
+    <form method="dialog"><button type="submit" class="secondary" autofocus>Close</button></form>
+  </div>
+  <div class="email-envelope">
+    <p><strong>From</strong> Vogue Subscriptions</p>
+    <p><strong>To</strong> <span id="email-recipient"></span></p>
+    <p><strong>Subject</strong> <span id="email-subject"></span></p>
+  </div>
+  <article class="email-body">
+    <p id="email-message"></p>
+    <a id="open-offer" class="offer-cta" target="_blank" rel="noopener noreferrer" hidden>Claim my offer</a>
+    <p id="email-terms" class="subtle"></p>
+  </article>
+  <div class="email-actions">
+    <button id="prepare-email" type="button">Create offer link</button>
+    <button id="copy-email" type="button" class="secondary" hidden>Copy email draft</button>
+  </div>
+  <p id="email-status" role="status" class="subtle"></p>
+</dialog>
 </html>

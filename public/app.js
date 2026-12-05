@@ -230,26 +230,68 @@ function renderLaunch() {
       detail.append(element('small', `${money(first, recipient.currency)} first payment · then ${money(recipient.renewalAmount, recipient.currency)} per ${recipient.persona === 'annual' ? 'year' : 'month'}`, 'subtle'));
     }
     row.append(detail);
-    if (!recipient.convertedAt) {
-      const button = element('button', recipient.claimIssued ? 'Copy offer link' : 'Create offer link');
-      button.addEventListener('click', () => run(button, async () => {
-        const { url } = await campaignApi('/claim-link', { customerId: recipient.customerId });
-        state.campaign = await campaignApi();
-        renderLaunch();
-        try {
-          await navigator.clipboard.writeText(url);
-          showNotice('Offer link copied.');
-        } catch {
-          showNotice(url);
-          const link = element('a', 'Open offer');
-          link.href = url;
-          byId('notice').append(' ', link);
-        }
-      }));
-      row.append(button);
-    }
+    const button = element('button', 'Preview email', 'secondary');
+    button.setAttribute('aria-label', 'Preview email for ' + recipient.email);
+    button.addEventListener('click', () => showEmailPreview(recipient));
+    row.append(button);
     return row;
   }));
+}
+
+function showEmailPreview(recipient) {
+  const dialog = byId('email-preview');
+  const prepare = byId('prepare-email');
+  const copy = byId('copy-email');
+  const cta = byId('open-offer');
+  const status = byId('email-status');
+  const campaign = state.campaign;
+  const offer = campaign.offers?.[recipient.persona] ?? campaign;
+  byId('email-recipient').textContent = recipient.email;
+  byId('email-subject').textContent = `Come back to Vogue and save ${offer.discount}%`;
+  byId('email-message').textContent = offer.message;
+  const period = recipient.persona === 'annual' ? 'year' : 'month';
+  byId('email-terms').textContent = recipient.currency && recipient.renewalAmount
+    ? `After the first payment, your subscription renews at ${money(recipient.renewalAmount, recipient.currency)} per ${period}.`
+    : 'The discount applies to your first subscription payment.';
+  cta.hidden = true;
+  cta.removeAttribute('href');
+  copy.hidden = true;
+  prepare.hidden = Boolean(recipient.convertedAt);
+  prepare.disabled = false;
+  prepare.textContent = recipient.claimIssued ? 'Load offer link' : 'Create offer link';
+  status.textContent = recipient.convertedAt ? 'This subscriber already converted.' : '';
+  prepare.onclick = async () => {
+    prepare.disabled = true;
+    status.textContent = '';
+    try {
+      const { url } = await campaignApi('/claim-link', { customerId: recipient.customerId });
+      cta.href = url;
+      cta.hidden = false;
+      copy.hidden = false;
+      prepare.hidden = true;
+      status.textContent = 'Offer link is ready. Select Claim my offer to see the subscriber experience.';
+      state.campaign = await campaignApi();
+      renderLaunch();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      prepare.disabled = false;
+    }
+  };
+  copy.onclick = async () => {
+    const email = [
+      `To: ${recipient.email}`,
+      `Subject: ${byId('email-subject').textContent}`,
+      '', offer.message, '', `Claim my offer: ${cta.href}`, '', byId('email-terms').textContent
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(email);
+      status.textContent = 'Email draft copied.';
+    } catch {
+      status.textContent = 'Clipboard access is unavailable. You can select and copy the preview.';
+    }
+  };
+  dialog.showModal();
 }
 
 function updateActions() {
