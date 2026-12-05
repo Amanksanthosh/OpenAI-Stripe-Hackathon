@@ -1,0 +1,10 @@
+body { margin: 0; background: #f4f6fa; color: #17223c; font: 16px/1.5 system-ui, sans-serif; }
+main { box-sizing: border-box; max-width: 770px; margin: 3rem auto; padding: 0 1.25rem; }
+h1, h2 { line-height: 1.2; }
+form, section { background: white; border: 1px solid #d8dfec; border-radius: 12px; padding: 1.25rem; }
+label { display: block; font-weight: 600; }
+textarea { box-sizing: border-box; display: block; width: 100%; min-height: 5rem; margin: .5rem 0 1rem; padding: .6rem; font: inherit; }
+button { padding: .55rem .85rem; border: 0; border-radius: 6px; background: #243d9d; color: white; cursor: pointer; font: inherit; }
+button:disabled { opacity: .55; cursor: default; }
+li { margin-bottom: .7rem; overflow-wrap: anywhere; }
+li button, li a { margin-left: .7rem; }

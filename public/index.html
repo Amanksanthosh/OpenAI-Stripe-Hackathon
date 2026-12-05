@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CampaignOS Lite</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+<main>
+  <h1>CampaignOS Lite</h1>
+  <form id="draft">
+    <label for="goal">Win-back goal</label>
+    <textarea id="goal" maxlength="1000" required placeholder="Win back subscribers who canceled this month"></textarea>
+    <button>Generate draft</button>
+  </form>
+  <p id="notice" role="status"></p>
+  <section id="campaign" hidden>
+    <h2 id="offer"></h2>
+    <p id="message"></p>
+    <button id="approve">Approve campaign</button>
+    <h2>Conversions</h2>
+    <p id="metrics"></p>
+    <h2>Eligible recipients</h2>
+    <ul id="recipients"></ul>
+  </section>
+</main>
+</html>
