@@ -115,18 +115,34 @@ export function publicCampaign(campaign) {
   if (!campaign) return null;
   const { id, status, goal, discount, message } = campaign;
   const { offers } = campaign;
-  const recipients = campaign.recipients.map(({ customerId, email, checkoutUrl, convertedAt, persona, currency, renewalAmount }) =>
-    ({ customerId, email, checkoutUrl, convertedAt, persona, currency, renewalAmount,
+  const recipients = campaign.recipients.map(({ customerId, email, checkoutUrl, claimToken, convertedAt, persona, currency, renewalAmount, presentment }) =>
+    ({ customerId, email, checkoutUrl, claimIssued: Boolean(claimToken), convertedAt, persona, currency, renewalAmount, presentment,
       discount: offers?.[persona]?.discount ?? discount }));
-  const links = recipients.filter(recipient => recipient.checkoutUrl).length;
+  const links = recipients.filter(recipient => recipient.checkoutUrl || recipient.claimIssued).length;
   const conversions = recipients.filter(recipient => recipient.convertedAt).length;
-  return { id, status, goal, discount, message, offers, recipients, metrics: {
+  return { id, status, goal, discount, message, offers, recipients, billedRecoveries: campaign.recipients.filter(r => r.billedAt).length, metrics: {
     eligible: recipients.length, links, conversions,
     conversionRate: links ? Math.round(100 * conversions / links) : 0
   } };
 }
 
-export function campaignService(store, stripe, generate, origin) {
+export function campaignService(store, stripe, generate, origin, billing = null) {
+  async function recordRecovery(campaign, recipient) {
+    if (!billing || recipient.billedAt) return;
+    const firstAttempt = recipient.billingAttemptedAt;
+    // Stripe retains idempotency keys for at least 24 hours. Older uncertain attempts require reconciliation.
+    if (firstAttempt && Date.now() - Date.parse(firstAttempt) >= 23 * 3600 * 1000) {
+      throw new AppError(409, 'A previous billing attempt needs reconciliation in Stripe.');
+    }
+    if (!firstAttempt) {
+      recipient.billingAttemptedAt = new Date().toISOString();
+      await store.save(campaign);
+    }
+    await billing.record(recipient.sessionId, recipient.billingAttemptedAt);
+    recipient.billedAt = new Date().toISOString();
+    await store.save(campaign);
+  }
+
   return {
     read: async () => publicCampaign(await store.read()),
     draft: (goal, settings) => store.run(async current => {
@@ -162,10 +178,24 @@ export function campaignService(store, stripe, generate, origin) {
       }
       return publicCampaign(campaign);
     }),
-    checkout: customerId => store.run(async campaign => {
+    claimLink: customerId => store.run(async campaign => {
       if (campaign?.status !== 'approved') throw new AppError(409, 'Approve the campaign first.');
-      const recipient = campaign.recipients.find(item => item.customerId === customerId);
+      const recipient = campaign.recipients.find(item => item.customerId === customerId && !item.convertedAt);
       if (!recipient) throw new AppError(404, 'Customer is outside the approved audience.');
+      if (!canContact(await stripe('/customers/' + encodeURIComponent(customerId)))) {
+        throw new AppError(409, 'Customer is no longer eligible.');
+      }
+      if (!recipient.claimToken) {
+        recipient.claimToken = randomUUID();
+        await store.save(campaign);
+      }
+      return { url: origin + '/claim/' + recipient.claimToken };
+    }),
+    checkout: (identifier, claim = false) => store.run(async campaign => {
+      if (campaign?.status !== 'approved') throw new AppError(409, 'Approve the campaign first.');
+      const recipient = campaign.recipients.find(item => claim ? item.claimToken === identifier : item.customerId === identifier);
+      if (!recipient) throw new AppError(404, 'Customer is outside the approved audience.');
+      const { customerId } = recipient;
       const customer = await stripe('/customers/' + encodeURIComponent(customerId));
       if (!canContact(customer)) {
         if (recipient.checkoutUrl && !recipient.convertedAt) {
@@ -205,7 +235,8 @@ export function campaignService(store, stripe, generate, origin) {
           mode: 'subscription', customer: customerId,
           'line_items[0][price]': recipient.price, 'line_items[0][quantity]': '1',
           'discounts[0][coupon]': couponId, 'metadata[campaign_id]': campaign.id,
-          success_url: origin + '/?checkout=success', cancel_url: origin + '/?checkout=canceled'
+          success_url: origin + (claim ? '/claim/success' : '/?checkout=success'),
+          cancel_url: origin + (claim ? '/claim/' + recipient.claimToken : '/?checkout=canceled')
         }
       });
       recipient.sessionId = session.id;
@@ -219,10 +250,27 @@ export function campaignService(store, stripe, generate, origin) {
       if (session?.mode !== 'subscription' || session.payment_status !== 'paid' || !session.subscription ||
           session.metadata?.campaign_id !== campaign.id) return;
       const recipient = campaign.recipients.find(item => item.sessionId === session.id && item.customerId === session.customer);
-      if (recipient && !recipient.convertedAt) {
+      if (!recipient) return;
+      if (!recipient.convertedAt) {
         recipient.convertedAt = new Date().toISOString();
+        recipient.presentment = session.presentment_details ?
+          { currency: session.presentment_details.presentment_currency, amount: session.presentment_details.presentment_amount } :
+          { currency: session.currency, amount: session.amount_total };
         await store.save(campaign);
       }
+      await recordRecovery(campaign, recipient);
+    }),
+    syncBilling: () => store.run(async campaign => {
+      if (!billing) throw new AppError(503, 'Set up the test merchant billing first.');
+      const pending = campaign?.recipients.filter(item => item.convertedAt && !item.billedAt) ?? [];
+      for (const recipient of pending) {
+        const session = await stripe('/checkout/sessions/' + encodeURIComponent(recipient.sessionId));
+        if (session.livemode === false && session.payment_status === 'paid' && session.mode === 'subscription' &&
+            session.subscription && session.customer === recipient.customerId && session.metadata?.campaign_id === campaign.id) {
+          await recordRecovery(campaign, recipient);
+        }
+      }
+      return publicCampaign(campaign);
     })
   };
 }

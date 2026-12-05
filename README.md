@@ -4,11 +4,12 @@ Single-campaign hackathon demo. Requires Node 22+ and the organizer's Stripe tes
 
 ## Test data and demo
 
-Run `node --env-file=.env seed.js` to create three synthetic customers with recently canceled USD trial subscriptions. The eligible monthly subscriber has a saved Stripe test card. The eligible annual subscriber exercises the card-entry fallback. A second monthly subscriber is opted out. The campaign only reads monthly and annual subscriptions for test customers marked `campaignos_demo=true` with explicit `marketing_opt_out=false`. It keeps each eligible customer's previous price. Use a fresh data directory for a new campaign.
+Run `node --env-file=.env seed.js` to create three synthetic customers with recently canceled trial subscriptions. The eligible USD monthly subscriber has a saved Stripe test card. The eligible EUR annual subscriber exercises the card-entry fallback. A second monthly subscriber is opted out. The campaign only reads monthly and annual subscriptions for test customers marked `campaignos_demo=true` with explicit `marketing_opt_out=false`. It keeps each eligible customer's previous price. Use a fresh data directory for a new campaign.
 
 1. Enter a goal and generate a draft. Inspect the two persona offers and eligible audience. Override either discount or keep the AI suggestions, then save any edits.
-2. Approve, then create and copy the eligible customer's Checkout link. Sharing is manual. No emails are sent.
-3. Complete Stripe test Checkout with a Stripe test card. The dashboard increments only on signed, paid subscription Checkout events matching a recorded campaign session.
+2. Approve, then use **Create offer link** for an eligible subscriber. Sharing is manual. Opening the link shows a confirmation page. **Continue to Stripe** checks current consent and starts Checkout with the existing Stripe customer and previous plan currency.
+3. Complete Stripe test Checkout with a Stripe test card or an eligible saved test card. The dashboard increments only on signed, paid subscription Checkout events matching a recorded campaign session.
+4. In the same sandbox, run `node --env-file=.env setup-billing.js` once and restart the app to enable the synthetic Vogue billing account. One verified recovery reports one $2 unit to its Stripe meter. **Refresh Stripe invoice preview** reconciles saved verified conversions and shows the upcoming test invoice. Meter aggregation can take a moment.
 
 For local webhooks, forward `checkout.session.completed` and `checkout.session.async_payment_succeeded` to `localhost:3000/api/stripe/webhook` with Stripe CLI and use its signing secret. On a hosted HTTPS deployment, register the same path as a Stripe sandbox snapshot webhook and use that endpoint's signing secret. Set APP_ORIGIN to the public HTTPS origin, HOST to 0.0.0.0, and MERCHANT_PASSWORD to a strong password. The hosted dashboard uses HTTP Basic with username `merchant`. Use one process and a persistent volume for the state file (override location with CAMPAIGN_STATE_FILE).
 
@@ -30,4 +31,4 @@ Example campaign state for fixture-based UI work:
 }
 ```
 
-The status changes to approved after merchant approval. Generate a new draft only before approval. Conversion rate is paid conversions divided by created Checkout links, in percent.
+The status changes to approved after merchant approval. Generate a new draft only before approval. Conversion rate is paid conversions divided by issued offer links, including direct Checkout links from earlier demos, in percent.

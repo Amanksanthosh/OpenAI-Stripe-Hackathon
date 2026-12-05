@@ -9,7 +9,7 @@ try {
   const prices = {};
   for (const [interval, amount] of [['month', '1200'], ['year', '12000']]) {
     prices[interval] = await create('/prices', {
-      currency: 'usd', unit_amount: amount, 'recurring[interval]': interval,
+      currency: interval === 'year' ? 'eur' : 'usd', unit_amount: amount, 'recurring[interval]': interval,
       'product_data[name]': 'CampaignOS Demo Membership'
     });
   }

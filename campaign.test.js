@@ -40,8 +40,15 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
     throw new Error('Unexpected Stripe path ' + path);
   };
   const file = join(folder, 'state.json');
+  const billingAttempts = [];
+  const billing = {
+    record: async (sessionId, reportedAt) => {
+      billingAttempts.push({ sessionId, reportedAt });
+      if (billingAttempts.length === 1) throw new Error('Temporary meter outage');
+    }
+  };
   const service = campaignService(new CampaignStore(file), stripe,
-    async () => ({ discount: 65, annualDiscount: 14, opening: 'Come back for 65% off!' }), 'http://localhost:3000');
+    async () => ({ discount: 65, annualDiscount: 14, opening: 'Come back for 65% off!' }), 'http://localhost:3000', billing);
   const draft = await service.draft('Win back last month’s cancellations');
   assert.deepEqual(draft.recipients.map(item => item.customerId), ['cus_good', 'cus_annual']);
   assert.equal(draft.offers.annual.discount, 14);
@@ -50,6 +57,7 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
   assert.match(draft.message, /20%/);
   assert.doesNotMatch(draft.message, /65/);
   await assert.rejects(service.checkout('cus_good'), { status: 409 });
+  await assert.rejects(service.claimLink(customer.id), { status: 409 });
   await assert.rejects(service.updateOffers({ annual: 21 }), { status: 400 });
   const edited = await service.updateOffers({ monthly: null, annual: 18 });
   assert.equal(edited.offers.annual.source, 'merchant');
@@ -61,7 +69,12 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
   await assert.rejects(service.checkout('cus_good'), { status: 409 });
   assert.equal(calls.some(([path]) => path === '/coupons'), false);
   customer.metadata.marketing_opt_out = 'false';
-  const { url } = await service.checkout('cus_good');
+  const claim = await service.claimLink(customer.id);
+  const token = new URL(claim.url).pathname.split('/').at(-1);
+  assert.equal((await service.claimLink(customer.id)).url, claim.url);
+  assert.equal(calls.some(([path]) => path === '/checkout/sessions'), false);
+  assert.equal((await service.read()).metrics.links, 1);
+  const { url } = await service.checkout(token, true);
   assert.match(url, /^https:\/\/checkout\.stripe\.com/);
   assert.equal(calls.find(([path]) => path === '/coupons')[1].fields.percent_off, 20);
   await service.checkout(annual.id);
@@ -91,8 +104,14 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
   await service.webhook(signedEvent());
   assert.equal((await service.read()).metrics.conversions, 0);
   event.data.object.id = 'cs_test_cus_good';
+  await assert.rejects(service.webhook(signedEvent()), /Temporary meter outage/);
+  assert.equal((await service.read()).metrics.conversions, 1);
+  assert.equal((await service.read()).billedRecoveries, 0);
   await service.webhook(signedEvent());
   await service.webhook(signedEvent());
+  assert.equal((await service.read()).billedRecoveries, 1);
+  assert.equal(billingAttempts.length, 2);
+  assert.deepEqual(billingAttempts[0], billingAttempts[1]);
   assert.deepEqual((await campaignService(new CampaignStore(file), stripe).read()).metrics,
     { eligible: 2, links: 2, conversions: 1, conversionRate: 50 });
 });

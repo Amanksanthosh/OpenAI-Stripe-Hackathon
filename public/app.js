@@ -54,7 +54,8 @@ function renewalLabel(recipient) {
   const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency: recipient.currency });
   const exponent = formatter.resolvedOptions().maximumFractionDigits;
   const amount = recipient.renewalAmount / 10 ** exponent;
-  return ` · Renews at ${formatter.format(amount)} per ${recipient.persona === 'annual' ? 'year' : 'month'}`;
+  const first = (recipient.renewalAmount - Math.round(recipient.renewalAmount * recipient.discount / 100)) / 10 ** exponent;
+  return ` · ${formatter.format(first)} first payment · then ${formatter.format(amount)} per ${recipient.persona === 'annual' ? 'year' : 'month'}`;
 }
 
 function render(campaign) {
@@ -69,21 +70,28 @@ function render(campaign) {
   byId('message').textContent = campaign.message;
   byId('approve').hidden = approved;
   const { conversions, links, conversionRate, eligible } = campaign.metrics;
-  byId('metrics').textContent = `${conversions} paid / ${links} Checkout links (${conversionRate}%). ${eligible} eligible.`;
+  byId('merchant-billing').hidden = !approved;
+  if (approved && !byId('billing-summary').textContent) {
+    byId('billing-summary').textContent = '$2 per verified recovery in the Stripe sandbox.';
+  }
+  if (conversions && new URLSearchParams(location.search).get('checkout') === 'success') {
+    notice.textContent = 'Stripe confirmed payment.';
+  }
+  byId('metrics').textContent = `${conversions} paid / ${links} links shared (${conversionRate}%). ${eligible} eligible.`;
   const rows = campaign.recipients.map(recipient => {
     const row = document.createElement('li');
     const offer = recipient.persona ? ` · ${recipient.persona} · ${recipient.discount}% off${renewalLabel(recipient)}` : '';
     row.textContent = recipient.email + offer + (recipient.convertedAt ? ' · Converted' : '');
     if (approved && !recipient.convertedAt) {
       const button = document.createElement('button');
-      button.textContent = recipient.checkoutUrl ? 'Copy Checkout link' : 'Create Checkout link';
+      button.textContent = recipient.claimIssued ? 'Copy offer link' : 'Create offer link';
       button.addEventListener('click', () => run(button, async () => {
-        const { url } = await api('/checkout', { customerId: recipient.customerId });
+        const { url } = await api('/claim-link', { customerId: recipient.customerId });
         const current = await api();
         render(current);
         try {
           await navigator.clipboard.writeText(url);
-          notice.textContent = 'Checkout link copied.';
+          notice.textContent = 'Offer link copied.';
         } catch {
           notice.textContent = url;
         }
@@ -130,6 +138,13 @@ byId('offer-controls').addEventListener('submit', event => {
 });
 byId('approve').addEventListener('click', event =>
   run(event.currentTarget, async () => render(await api('/approve', {}))));
+byId('sync-billing').addEventListener('click', event => run(event.currentTarget, async () => {
+  const campaign = await api('/billing', {});
+  const preview = await api('/billing');
+  if (!preview) return;
+  const amount = new Intl.NumberFormat(undefined, { style: 'currency', currency: preview.currency }).format(preview.amount / 100);
+  byId('billing-summary').textContent = `Stripe upcoming invoice: ${amount}. ${campaign.billedRecoveries} recoveries reported by this campaign. Stripe may take a moment to aggregate new usage.`;
+}));
 api().then(render).catch(error => { notice.textContent = error.message; });
 if (new URLSearchParams(location.search).get('checkout') === 'success') {
   notice.textContent = 'Checkout completed. The dashboard updates once Stripe confirms payment.';
