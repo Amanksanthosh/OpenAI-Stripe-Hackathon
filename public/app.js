@@ -7,7 +7,7 @@ const statusLabels = {
 };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const state = {
-  step: 0, campaign: null, audience: null, days: 30, segments: Object.keys(names),
+  workspace: 'campaign', invoice: null, step: 0, campaign: null, audience: null, days: 30, segments: Object.keys(names),
   discounts: {}, dirty: false, billing: null, approvedRefresh: false
 };
 
@@ -201,14 +201,16 @@ function renderBilling() {
     ['Monthly subscription', 'Available model', 'A fixed monthly amount using a recurring Stripe Billing price.', false],
     ['Prepaid campaign credits', 'Available model', 'Credit bundles and usage drawdown using Stripe Billing credits.', false]
   ];
-  byId('billing-options').replaceChildren(...choices.map(([label, status, description, selected]) => {
+  const cards = choices.map(([label, status, description, selected]) => {
     const card = element('article', undefined, selected ? 'billing-choice selected' : 'billing-choice');
     const title = element('h3', label);
     title.append(element('span', status, selected ? 'tag good' : 'tag'));
     card.append(title, element('p', description));
     if (!selected && status === 'Available model') card.append(element('small', 'Not enabled for this demo.', 'subtle'));
     return card;
-  }));
+  });
+  byId('billing-options').replaceChildren(cards[0]);
+  byId('other-billing-options').replaceChildren(...cards.slice(1));
   const count = currentDraft() ? state.campaign.recipients.length : targetCount();
   byId('billing-estimate').textContent = ready
     ? `Estimated campaign charge: ${money(0, config.currency)}–${money(count * config.recoveryFee, config.currency)} for ${count} eligible subscribers. The final amount is based on paid recoveries.`
@@ -219,6 +221,9 @@ function renderBilling() {
 function renderLaunch() {
   const campaign = state.campaign;
   byId('launch-summary').hidden = !approved();
+  byId('launch-description').textContent = approved()
+    ? 'Preview subscriber emails and track paid conversions.'
+    : 'Approve your draft to prepare each subscriber’s personalized email and offer link.';
   if (!approved()) return;
   const { conversions, links, conversionRate } = campaign.metrics;
   byId('results').textContent = `${conversions} paid · ${links} offer links issued · ${conversionRate}% conversion`;
@@ -296,7 +301,7 @@ function showEmailPreview(recipient) {
 
 function updateActions() {
   byId('to-discounts').disabled = !approved() && !targetCount();
-  byId('review-billing').disabled = !currentDraft();
+  byId('review-launch').disabled = !currentDraft();
   byId('generate-form').hidden = approved();
   byId('generate').disabled = !targetCount();
   byId('approve').hidden = approved();
@@ -316,10 +321,7 @@ function go(step) {
   if (step === 1) renderSegments();
   if (step === 2) renderDiscounts();
   if (step === 3) renderDraft();
-  if (step === 4) {
-    renderBilling();
-    renderLaunch();
-  }
+  if (step === 4) renderLaunch();
   updateActions();
 }
 
@@ -368,13 +370,56 @@ byId('approve').addEventListener('click', event => run(event.currentTarget, asyn
   state.campaign = await campaignApi('/approve', {});
   go(4);
 }));
-byId('refresh-invoice').addEventListener('click', event => run(event.currentTarget, async () => {
-  const campaign = await campaignApi('/billing', {});
-  const invoice = await campaignApi('/billing');
-  byId('invoice-summary').textContent = invoice
-    ? `Upcoming Vogue test invoice: ${money(invoice.amount, invoice.currency)} · ${invoice.recoveries} recoveries this billing period · ${campaign?.billedRecoveries ?? 0} reported by this campaign.`
-    : 'No test invoice is available.';
-}));
+function renderInvoice() {
+  if (!state.invoice) return;
+  const { invoice, campaign } = state.invoice;
+  byId('invoice-summary').textContent = invoice ? 'Stripe sandbox · upcoming billing period' : 'No test invoice is available.';
+  const metrics = invoice ? [
+    ['Upcoming total', money(invoice.amount, invoice.currency)],
+    ['Recoveries this period', invoice.recoveries],
+    ['From this campaign', campaign?.billedRecoveries ?? 0]
+  ] : [];
+  byId('invoice-metrics').replaceChildren(...metrics.map(([label, value]) => {
+    const card = element('div', undefined, 'metric');
+    card.append(element('strong', value), element('span', label));
+    return card;
+  }));
+}
+
+async function loadInvoice(reconcile = false) {
+  byId('invoice-summary').textContent = 'Loading invoice preview…';
+  try {
+    const campaign = reconcile ? await campaignApi('/billing', {}) : state.campaign;
+    const invoice = await campaignApi('/billing');
+    state.invoice = { invoice, campaign };
+    renderInvoice();
+  } catch (error) {
+    byId('invoice-summary').textContent = 'Could not load the Stripe invoice. Try refreshing the preview.';
+    throw error;
+  }
+}
+
+function switchWorkspace(workspace) {
+  state.workspace = workspace;
+  const billing = workspace === 'billing';
+  byId('campaign-workspace').hidden = billing;
+  byId('billing-workspace').hidden = !billing;
+  document.querySelectorAll('[data-workspace-tab]').forEach(button => {
+    if (button.dataset.workspaceTab === workspace) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
+  showNotice('');
+  if (!billing) return;
+  renderBilling();
+  if (state.billing?.mode === 'recovery') {
+    renderInvoice();
+    if (!state.invoice) loadInvoice().catch(error => showNotice(error.message, true));
+  }
+}
+
+document.querySelectorAll('[data-workspace-tab]').forEach(button => button.addEventListener('click', () =>
+  switchWorkspace(button.dataset.workspaceTab)));
+byId('refresh-invoice').addEventListener('click', event => run(event.currentTarget, () => loadInvoice(true)));
 
 Promise.allSettled([loadAudience(), campaignApi().then(loadSettings), campaignApi('/billing-options').then(billing => {
   state.billing = billing;
@@ -383,9 +428,10 @@ Promise.allSettled([loadAudience(), campaignApi().then(loadSettings), campaignAp
   if (error) showNotice(error.reason.message, true);
   const completed = new URLSearchParams(location.search).get('checkout') === 'success';
   go(completed ? 4 : state.step);
+  if (state.workspace === 'billing') switchWorkspace('billing');
 });
 setInterval(async () => {
-  if (state.step !== 4 || !approved() || state.approvedRefresh) return;
+  if (state.workspace !== 'campaign' || state.step !== 4 || !approved() || state.approvedRefresh) return;
   state.approvedRefresh = true;
   try {
     const campaign = await campaignApi();

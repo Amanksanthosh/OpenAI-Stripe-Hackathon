@@ -72,3 +72,10 @@ td .subtle { display:block; font-size:.82rem; }
 .email-body p:last-child,#email-status:last-child { margin-bottom:0; }
 .email-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
 .offer-cta { display:inline-block; margin:0 0 .85rem; padding:.48rem .8rem; border-radius:8px; background:var(--accent); color:white; font-weight:650; }
+.workspace-tabs { display:flex; gap:.5rem; border-bottom:1px solid var(--line); margin-bottom:1.5rem; }
+.workspace-tabs button { background:transparent; color:var(--muted); border-radius:7px 7px 0 0; border-bottom:2px solid transparent; margin-bottom:-1px; }
+.workspace-tabs button[aria-current="page"] { color:var(--accent); border-bottom-color:var(--accent); }
+.billing-invoice { margin-top:1.35rem; padding-top:1rem; border-top:1px solid var(--line); }
+.billing-alternatives { border-top:1px solid var(--line); margin-top:1rem; padding-top:.9rem; }
+.billing-alternatives summary { cursor:pointer; font-weight:650; }
+.billing-alternatives .billing-options { margin-top:.6rem; }

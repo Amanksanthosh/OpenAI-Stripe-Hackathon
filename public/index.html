@@ -10,6 +10,11 @@
   <div class="account">Vogue <span class="tag">Demo workspace</span></div>
 </header>
 <main>
+  <nav class="workspace-tabs" aria-label="Vogue workspace">
+    <button type="button" data-workspace-tab="campaign" aria-current="page">Campaign</button>
+    <button type="button" data-workspace-tab="billing">Billing</button>
+  </nav>
+  <div id="campaign-workspace">
   <div class="page-head">
     <div><h1>Subscriber win-back</h1><p>Bring canceled subscribers back with a tailored offer.</p></div>
     <span id="campaign-status" class="tag" hidden></span>
@@ -20,7 +25,7 @@
       <button type="button" data-step="1"><span>2</span> Segments</button>
       <button type="button" data-step="2"><span>3</span> Discounts</button>
       <button type="button" data-step="3"><span>4</span> Draft</button>
-      <button type="button" data-step="4"><span>5</span> Billing &amp; approval</button>
+      <button type="button" data-step="4"><span>5</span> Review &amp; launch</button>
     </nav>
     <div class="content">
       <section class="panel" data-panel="0">
@@ -53,19 +58,30 @@
           <button type="submit" id="generate">Generate draft</button>
         </form>
         <div id="draft-summary"></div>
-        <footer><button type="button" class="secondary" data-next="2">Back</button><button type="button" data-next="4" id="review-billing">Review billing</button></footer>
+        <footer><button type="button" class="secondary" data-next="2">Back</button><button type="button" data-next="4" id="review-launch">Review campaign</button></footer>
       </section>
       <section class="panel" data-panel="4" hidden>
-        <div class="section-head"><div><h2>Billing &amp; approval</h2><p>Review what Vogue pays CampaignOS. Readers pay separately through Stripe Checkout.</p></div></div>
-        <div id="billing-options" class="billing-options"></div>
-        <p id="billing-estimate" class="callout"></p>
-        <div id="billing-preview" class="invoice"><span id="invoice-summary">Check the upcoming test invoice in Stripe.</span><button id="refresh-invoice" type="button" class="secondary">Refresh invoice preview</button></div>
+        <div class="section-head"><div><h2>Review &amp; launch</h2><p id="launch-description">Approve your draft to prepare each subscriber’s personalized email and offer link.</p></div></div>
         <div id="launch-summary" hidden><h3>Campaign results</h3><p id="results"></p><h3>Recipient emails</h3><ul id="offer-links" class="offer-links"></ul></div>
         <footer><button type="button" class="secondary" data-next="3">Back</button><button type="button" id="approve">Approve campaign</button></footer>
       </section>
-      <p id="notice" class="notice" role="status" hidden></p>
     </div>
   </div>
+  </div>
+  <section id="billing-workspace" class="panel" hidden>
+    <div class="section-head"><div><h1>Vogue billing</h1><p>Manage what Vogue pays CampaignOS. Subscriber payments are handled separately in Stripe Checkout.</p></div></div>
+    <div id="billing-options" class="billing-options"></div>
+    <p id="billing-estimate" class="callout"></p>
+    <section id="billing-preview" class="billing-invoice" aria-labelledby="invoice-title" hidden>
+      <div class="section-head">
+        <div><h2 id="invoice-title">Upcoming Stripe test invoice</h2><p id="invoice-summary" role="status">Loading invoice preview…</p></div>
+        <button id="refresh-invoice" type="button" class="secondary">Refresh invoice preview</button>
+      </div>
+      <div id="invoice-metrics" class="stats"></div>
+    </section>
+    <details class="billing-alternatives"><summary>Other Stripe billing models</summary><div id="other-billing-options" class="billing-options"></div></details>
+  </section>
+  <p id="notice" class="notice" role="status" hidden></p>
 </main>
 <dialog id="email-preview" aria-labelledby="email-preview-title">
   <div class="section-head">
