@@ -32,3 +32,12 @@ Example campaign state for fixture-based UI work:
 ```
 
 The status changes to approved after merchant approval. Generate a new draft only before approval. Conversion rate is paid conversions divided by issued offer links, including direct Checkout links from earlier demos, in percent.
+
+
+## Judge walkthrough and hosted validation
+
+Open docs/judge-walkthrough.html in any browser. It is standalone and needs no credentials or network access.
+
+Deploy the app as a single Node 22+ web service with a persistent volume. Start it with `node server.js`. Set HOST=0.0.0.0, APP_ORIGIN to the HTTPS URL, MERCHANT_PASSWORD to a demo password, and set CAMPAIGN_STATE_FILE and BILLING_CONFIG_FILE to paths on the volume. Supply STRIPE_SECRET_KEY and GEMINI_API_KEY through the host's secret settings. Set up the synthetic merchant using `node setup-billing.js` and seed the sandbox if needed with `node seed.js` from the hosted environment.
+
+In the organizer sandbox, create a webhook endpoint at APP_ORIGIN + /api/stripe/webhook for checkout.session.completed and checkout.session.async_payment_succeeded. Put the endpoint's signing secret in STRIPE_WEBHOOK_SECRET in the host's settings and restart. Verify the judge URL asks for merchant sign-in (username merchant), then use a synthetic Checkout and confirm the paid conversion and Stripe invoice preview. Share the demo password privately.

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-export const billingConfigFile = '.campaign-state.json.billing-config';
+export const billingConfigFile = process.env.BILLING_CONFIG_FILE || '.campaign-state.json.billing-config';
 export const recoveryFee = 200;
 
 export async function loadBillingConfig() {
