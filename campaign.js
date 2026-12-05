@@ -4,13 +4,42 @@ import { AppError, stripeList } from './integrations.js';
 
 const discountCap = 20;
 const cancellationWindow = 30 * 86400;
+const personas = ['monthly', 'annual'];
 
-export function offerFor(draft) {
-  if (!Number.isSafeInteger(draft?.discount)) throw new AppError(502, 'Gemini returned an invalid discount.');
-  const discount = Math.min(discountCap, Math.max(1, draft.discount));
+function validDiscount(value) {
+  return Number.isInteger(value) && value >= 1 && value <= discountCap;
+}
+
+function discountsFor(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      Object.entries(input).some(([persona, value]) => !personas.includes(persona) ||
+        (value !== null && !validDiscount(value)))) {
+    throw new AppError(400, 'Use a whole discount from 1 to 20 for each persona, or leave it on AI suggestion.');
+  }
+  return input;
+}
+
+export function offerFor(draft, proposed = draft?.discount) {
+  if (!Number.isSafeInteger(proposed)) throw new AppError(502, 'Gemini returned an invalid discount.');
+  const discount = Math.min(discountCap, Math.max(1, proposed));
   const opening = typeof draft.opening === 'string' ? draft.opening.trim().slice(0, 240) : '';
   const safeOpening = opening && !/[\d%$€£₹]|https?:|www\./i.test(opening) ? opening : 'We’d love to welcome you back.';
   return { discount, message: `${safeOpening} Return today for ${discount}% off your first subscription payment.` };
+}
+
+function offersWithOverrides(proposed, overrides) {
+  return Object.fromEntries(personas.map(persona => {
+    const suggestion = proposed[persona];
+    const override = overrides[persona];
+    return [persona, {
+      discount: override ?? suggestion.discount,
+      suggestedDiscount: suggestion.discount,
+      source: override == null ? 'ai' : 'merchant',
+      message: override == null ? suggestion.message :
+        suggestion.message.replace(`for ${suggestion.discount}% off your first subscription payment.`,
+          `for ${override}% off your first subscription payment.`)
+    }];
+  }));
 }
 
 function canContact(customer) {
@@ -23,7 +52,7 @@ function previousPrice(subscription) {
   const price = item?.price;
   return subscription.items?.data.length === 1 && !subscription.items.has_more &&
     price?.active && price.type === 'recurring' && price.recurring?.usage_type === 'licensed' &&
-    price.billing_scheme === 'per_unit' && price.unit_amount > 0 ? price.id : undefined;
+    price.billing_scheme === 'per_unit' && price.unit_amount > 0 ? price : undefined;
 }
 
 async function eligibleRecipients(stripe) {
@@ -32,7 +61,15 @@ async function eligibleRecipients(stripe) {
   for await (const customer of stripeList(stripe, '/customers')) {
     if (!canContact(customer)) continue;
     const price = await eligiblePrice(stripe, customer.id, cutoff);
-    if (price) recipients.push({ customerId: customer.id, email: customer.email, price, checkoutUrl: null, convertedAt: null });
+    if (!price) continue;
+    const intervalCount = price.recurring.interval_count ?? 1;
+    const persona = price.recurring.interval === 'year' && intervalCount === 1 ? 'annual' :
+      price.recurring.interval === 'month' && intervalCount === 1 ? 'monthly' : null;
+    if (!persona) continue;
+    recipients.push({
+      customerId: customer.id, email: customer.email, price: price.id, persona,
+      currency: price.currency, renewalAmount: price.unit_amount, checkoutUrl: null, convertedAt: null
+    });
   }
   return recipients;
 }
@@ -77,11 +114,13 @@ export class CampaignStore {
 export function publicCampaign(campaign) {
   if (!campaign) return null;
   const { id, status, goal, discount, message } = campaign;
-  const recipients = campaign.recipients.map(({ customerId, email, checkoutUrl, convertedAt }) =>
-    ({ customerId, email, checkoutUrl, convertedAt }));
+  const { offers } = campaign;
+  const recipients = campaign.recipients.map(({ customerId, email, checkoutUrl, convertedAt, persona, currency, renewalAmount }) =>
+    ({ customerId, email, checkoutUrl, convertedAt, persona, currency, renewalAmount,
+      discount: offers?.[persona]?.discount ?? discount }));
   const links = recipients.filter(recipient => recipient.checkoutUrl).length;
   const conversions = recipients.filter(recipient => recipient.convertedAt).length;
-  return { id, status, goal, discount, message, recipients, metrics: {
+  return { id, status, goal, discount, message, offers, recipients, metrics: {
     eligible: recipients.length, links, conversions,
     conversionRate: links ? Math.round(100 * conversions / links) : 0
   } };
@@ -90,17 +129,30 @@ export function publicCampaign(campaign) {
 export function campaignService(store, stripe, generate, origin) {
   return {
     read: async () => publicCampaign(await store.read()),
-    draft: goal => store.run(async current => {
+    draft: (goal, settings) => store.run(async current => {
       if (current?.status === 'approved') throw new AppError(409, 'This campaign is already approved.');
       if (typeof goal !== 'string' || !goal.trim() || goal.length > 1000) {
         throw new AppError(400, 'Enter a goal between 1 and 1,000 characters.');
       }
+      const overrides = discountsFor(settings);
       const recipients = await eligibleRecipients(stripe);
       if (!recipients.length) throw new AppError(422, 'No eligible synthetic subscribers. Seed test data first.');
-      const offer = offerFor(await generate(goal.trim()));
-      const campaign = { id: randomUUID(), status: 'draft', goal: goal.trim(), ...offer, recipients };
+      const draft = await generate(goal.trim());
+      const suggestions = { monthly: draft.discount, annual: draft.annualDiscount ?? draft.discount };
+      const proposedOffers = Object.fromEntries(personas.map(persona => [persona, offerFor(draft, suggestions[persona])]));
+      const offers = offersWithOverrides(proposedOffers, overrides);
+      const campaign = { id: randomUUID(), status: 'draft', goal: goal.trim(), ...offers.monthly, offers, proposedOffers, recipients };
       await store.save(campaign);
       return publicCampaign(campaign);
+    }),
+    updateOffers: settings => store.run(async campaign => {
+      if (campaign?.status !== 'draft' || !campaign.proposedOffers) {
+        throw new AppError(409, 'Generate an editable draft first.');
+      }
+      campaign.offers = offersWithOverrides(campaign.proposedOffers, discountsFor(settings));
+      const { discount, message } = campaign.offers.monthly;
+      await store.save({ ...campaign, discount, message });
+      return publicCampaign({ ...campaign, discount, message });
     }),
     approve: () => store.run(async campaign => {
       if (!campaign) throw new AppError(409, 'Generate a draft first.');
@@ -125,8 +177,9 @@ export function campaignService(store, stripe, generate, origin) {
         throw new AppError(409, 'Customer is no longer eligible.');
       }
       if (recipient.convertedAt) throw new AppError(409, 'Customer has already converted.');
-      if (await eligiblePrice(stripe, customerId) !== recipient.price) throw new AppError(409, 'Customer subscription is no longer eligible.');
-      if (!Number.isInteger(campaign.discount) || campaign.discount < 1 || campaign.discount > discountCap) {
+      if ((await eligiblePrice(stripe, customerId))?.id !== recipient.price) throw new AppError(409, 'Customer subscription is no longer eligible.');
+      const discount = campaign.offers ? campaign.offers[recipient.persona]?.discount : campaign.discount;
+      if (!validDiscount(discount)) {
         throw new AppError(409, 'Invalid approved discount.');
       }
       if (recipient.checkoutUrl) {
@@ -137,11 +190,13 @@ export function campaignService(store, stripe, generate, origin) {
         recipient.checkoutAttempt = (recipient.checkoutAttempt ?? 0) + 1;
         await store.save(campaign);
       }
-      if (!campaign.couponId) {
-        const coupon = await stripe('/coupons', { method: 'POST', idempotencyKey: campaign.id + ':coupon', fields: {
-          duration: 'once', percent_off: campaign.discount, name: 'CampaignOS win-back'
+      const coupons = campaign.coupons ??= {};
+      let couponId = coupons[discount] ?? (!campaign.offers ? campaign.couponId : undefined);
+      if (!couponId) {
+        const coupon = await stripe('/coupons', { method: 'POST', idempotencyKey: `${campaign.id}:coupon:${discount}`, fields: {
+          duration: 'once', percent_off: discount, name: 'CampaignOS win-back'
         } });
-        campaign.couponId = coupon.id;
+        couponId = coupons[discount] = coupon.id;
         await store.save(campaign);
       }
       const session = await stripe('/checkout/sessions', {
@@ -149,7 +204,7 @@ export function campaignService(store, stripe, generate, origin) {
         fields: {
           mode: 'subscription', customer: customerId,
           'line_items[0][price]': recipient.price, 'line_items[0][quantity]': '1',
-          'discounts[0][coupon]': campaign.couponId, 'metadata[campaign_id]': campaign.id,
+          'discounts[0][coupon]': couponId, 'metadata[campaign_id]': campaign.id,
           success_url: origin + '/?checkout=success', cancel_url: origin + '/?checkout=canceled'
         }
       });

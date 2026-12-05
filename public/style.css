@@ -8,3 +8,15 @@ button { padding: .55rem .85rem; border: 0; border-radius: 6px; background: #243
 button:disabled { opacity: .55; cursor: default; }
 li { margin-bottom: .7rem; overflow-wrap: anywhere; }
 li button, li a { margin-left: .7rem; }
+body { background: #f3f5f8; }
+main { max-width: 960px; }
+header { margin-bottom: 1.5rem; }
+header h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.25rem); }
+.eyebrow { margin: 0 0 .4rem; font-size: .75rem; font-weight: 750; letter-spacing: .14em; color: #465896; }
+#campaign > h2:first-child { margin-top: 0; }
+#offer-controls, #offer-summary { border: 0; padding: 0; margin-bottom: 1rem; }
+#personas, #offer-summary:not([hidden]) { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
+#personas article, #offer-summary article { border: 1px solid #d8dfec; background: #f8faff; padding: 1rem; border-radius: 8px; }
+article h3, article p { margin: 0 0 .5rem; }
+article input { display: block; width: 100%; box-sizing: border-box; margin-top: .3rem; padding: .55rem; border: 1px solid #a0aec9; border-radius: 5px; font: inherit; }
+#save-offers { margin-top: .8rem; }

@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.js"></script>
 <main>
-  <h1>CampaignOS Lite</h1>
+  <header><p class="eyebrow">RETENTION WORKSPACE</p><h1>CampaignOS Lite</h1></header>
   <form id="draft">
     <label for="goal">Win-back goal</label>
     <textarea id="goal" maxlength="1000" required placeholder="Win back subscribers who canceled this month"></textarea>
@@ -16,6 +16,13 @@
   <section id="campaign" hidden>
     <h2 id="offer"></h2>
     <p id="message"></p>
+    <form id="offer-controls" hidden>
+      <h2>Discounts by persona</h2>
+      <p>Set a discount from 1–20% for the first payment. Leave it blank to use the AI suggestion.</p>
+      <div id="personas"></div>
+      <button id="save-offers" type="submit" disabled>Save discounts</button>
+    </form>
+    <section id="offer-summary" hidden></section>
     <button id="approve">Approve campaign</button>
     <h2>Conversions</h2>
     <p id="metrics"></p>

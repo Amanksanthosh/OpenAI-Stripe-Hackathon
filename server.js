@@ -66,7 +66,7 @@ createServer(async (req, res) => {
       return res.end(body);
     }
     if (path === '/api/campaign' && req.method === 'GET') return json(res, 200, await service.read());
-    if (req.method === 'POST' && ['/api/campaign', '/api/campaign/approve', '/api/campaign/checkout'].includes(path)) {
+    if (req.method === 'POST' && ['/api/campaign', '/api/campaign/approve', '/api/campaign/checkout', '/api/campaign/offers'].includes(path)) {
       if ((req.headers.origin && req.headers.origin !== origin &&
            !(!expectedAuth && req.headers.origin === `http://127.0.0.1:${port}`)) ||
           req.headers['content-type']?.split(';')[0] !== 'application/json') {
@@ -75,7 +75,8 @@ createServer(async (req, res) => {
       const raw = await readBody(req, 8192);
       let data;
       try { data = JSON.parse(raw); } catch { throw new AppError(400, 'Invalid JSON body.'); }
-      if (path === '/api/campaign') return json(res, 200, await service.draft(data?.goal));
+      if (path === '/api/campaign') return json(res, 200, await service.draft(data?.goal, data?.discounts));
+      if (path === '/api/campaign/offers') return json(res, 200, await service.updateOffers(data?.discounts));
       if (path === '/api/campaign/approve') return json(res, 200, await service.approve());
       return json(res, 200, await service.checkout(data?.customerId));
     }

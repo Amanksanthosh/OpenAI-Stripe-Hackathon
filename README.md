@@ -4,9 +4,9 @@ Single-campaign hackathon demo. Requires Node 22+ and the organizer's Stripe tes
 
 ## Test data and demo
 
-Run `node --env-file=.env seed.js` to create two synthetic customers, each with a recently canceled monthly USD trial subscription. One customer has opted out. The campaign only reads test customers marked `campaignos_demo=true` with explicit `marketing_opt_out=false`. It uses the customer's eligible previous price. Use a fresh data directory for a new campaign.
+Run `node --env-file=.env seed.js` to create three synthetic customers with recently canceled USD trial subscriptions. The eligible monthly subscriber has a saved Stripe test card. The eligible annual subscriber exercises the card-entry fallback. A second monthly subscriber is opted out. The campaign only reads monthly and annual subscriptions for test customers marked `campaignos_demo=true` with explicit `marketing_opt_out=false`. It keeps each eligible customer's previous price. Use a fresh data directory for a new campaign.
 
-1. Enter a goal and generate a draft. Inspect the final discount, message and eligible audience.
+1. Enter a goal and generate a draft. Inspect the two persona offers and eligible audience. Override either discount or keep the AI suggestions, then save any edits.
 2. Approve, then create and copy the eligible customer's Checkout link. Sharing is manual. No emails are sent.
 3. Complete Stripe test Checkout with a Stripe test card. The dashboard increments only on signed, paid subscription Checkout events matching a recorded campaign session.
 
@@ -14,7 +14,7 @@ For local webhooks, forward `checkout.session.completed` and `checkout.session.a
 
 ## Partner UI contract
 
-Frontend files live in public/. The backend returns full campaign state on GET /api/campaign (null before the first draft), POST /api/campaign (JSON body {goal}), and POST /api/campaign/approve (JSON body {}). POST /api/campaign/checkout accepts JSON {customerId} and returns {url}. Errors return {error}.
+Frontend files live in public/. The backend returns full campaign state on GET /api/campaign (null before the first draft), POST /api/campaign (JSON body {goal, discounts?}), and POST /api/campaign/approve (JSON body {}). POST /api/campaign/offers accepts {discounts: {monthly,annual}} and updates a draft. Each optional discount is an integer from 1 to 20 or null for the AI recommendation. Campaign responses include an offers object keyed by persona and the persona and applied discount on each recipient. POST /api/campaign/checkout accepts JSON {customerId} and returns {url}. Errors return {error}.
 
 Example campaign state for fixture-based UI work:
 

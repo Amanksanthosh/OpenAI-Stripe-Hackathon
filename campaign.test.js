@@ -14,34 +14,48 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
     id: 'cus_good', livemode: false, email: 'good@example.invalid',
     metadata: { campaignos_demo: 'true', marketing_opt_out: 'false' }
   };
+  const annual = { ...customer, id: 'cus_annual', email: 'annual@example.invalid' };
   const optedOut = { ...customer, id: 'cus_out', metadata: { ...customer.metadata, marketing_opt_out: 'true' } };
   const untagged = { ...customer, id: 'cus_other', metadata: {} };
   const calls = [];
   const stripe = async (path, opts) => {
     calls.push([path, opts]);
-    if (path === '/customers') return { data: [customer, optedOut, untagged] };
+    if (path === '/customers') return { data: [customer, annual, optedOut, untagged] };
     if (path === '/customers/cus_good') return customer;
-    if (path === '/subscriptions') return { data: [{
+    if (path === '/customers/cus_annual') return annual;
+    if (path === '/subscriptions') {
+      const interval = opts.fields.customer === annual.id ? 'year' : 'month';
+      return { data: [{
       status: 'canceled', ended_at: Math.floor(Date.now() / 1000),
       items: { data: [{ price: {
-        id: 'price_demo', active: true, type: 'recurring', recurring: { usage_type: 'licensed' },
+        id: 'price_' + interval, active: true, type: 'recurring', recurring: { usage_type: 'licensed', interval },
         billing_scheme: 'per_unit', unit_amount: 1200
       } }] }
-    }] };
-    if (path === '/coupons') return { id: 'coupon_demo' };
-    if (path === '/checkout/sessions') return { id: 'cs_test_demo', url: 'https://checkout.stripe.com/demo' };
+      }] };
+    }
+    if (path === '/coupons') return { id: 'coupon_' + opts.fields.percent_off };
+    if (path === '/checkout/sessions') return {
+      id: 'cs_test_' + opts.fields.customer, url: 'https://checkout.stripe.com/demo'
+    };
     throw new Error('Unexpected Stripe path ' + path);
   };
   const file = join(folder, 'state.json');
   const service = campaignService(new CampaignStore(file), stripe,
-    async () => ({ discount: 65, opening: 'Come back for 65% off!' }), 'http://localhost:3000');
+    async () => ({ discount: 65, annualDiscount: 14, opening: 'Come back for 65% off!' }), 'http://localhost:3000');
   const draft = await service.draft('Win back last month’s cancellations');
-  assert.deepEqual(draft.recipients.map(item => item.customerId), ['cus_good']);
+  assert.deepEqual(draft.recipients.map(item => item.customerId), ['cus_good', 'cus_annual']);
+  assert.equal(draft.offers.annual.discount, 14);
+  assert.deepEqual(draft.recipients.map(item => item.persona), ['monthly', 'annual']);
   assert.equal(draft.discount, 20);
   assert.match(draft.message, /20%/);
   assert.doesNotMatch(draft.message, /65/);
   await assert.rejects(service.checkout('cus_good'), { status: 409 });
+  await assert.rejects(service.updateOffers({ annual: 21 }), { status: 400 });
+  const edited = await service.updateOffers({ monthly: null, annual: 18 });
+  assert.equal(edited.offers.annual.source, 'merchant');
+  assert.match(edited.offers.annual.message, /18%/);
   await service.approve();
+  await assert.rejects(service.updateOffers({ annual: 5 }), { status: 409 });
   await assert.rejects(service.checkout('cus_out'), { status: 404 });
   customer.metadata.marketing_opt_out = 'true';
   await assert.rejects(service.checkout('cus_good'), { status: 409 });
@@ -50,13 +64,18 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
   const { url } = await service.checkout('cus_good');
   assert.match(url, /^https:\/\/checkout\.stripe\.com/);
   assert.equal(calls.find(([path]) => path === '/coupons')[1].fields.percent_off, 20);
-  assert.equal(calls.find(([path]) => path === '/checkout/sessions')[1].fields.mode, 'subscription');
+  await service.checkout(annual.id);
+  const sessions = calls.filter(([path]) => path === '/checkout/sessions').map(([, options]) => options.fields);
+  assert.equal(sessions[0].mode, 'subscription');
+  assert.equal(sessions[0]['discounts[0][coupon]'], 'coupon_20');
+  assert.equal(sessions[1]['discounts[0][coupon]'], 'coupon_18');
+  assert.equal(sessions[1]['line_items[0][price]'], 'price_year');
 
   const secret = 'whsec_synthetic';
   const timestamp = Math.floor(Date.now() / 1000);
   const event = { type: 'checkout.session.completed', livemode: false, data: { object: {
     mode: 'subscription', payment_status: 'unpaid', subscription: 'sub_demo', customer: customer.id,
-    id: 'cs_test_demo', metadata: { campaign_id: draft.id }
+    id: 'cs_test_cus_good', metadata: { campaign_id: draft.id }
   } } };
   function signedEvent() {
     const raw = Buffer.from(JSON.stringify(event));
@@ -71,9 +90,9 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
   event.data.object.id = 'cs_test_unrelated';
   await service.webhook(signedEvent());
   assert.equal((await service.read()).metrics.conversions, 0);
-  event.data.object.id = 'cs_test_demo';
+  event.data.object.id = 'cs_test_cus_good';
   await service.webhook(signedEvent());
   await service.webhook(signedEvent());
   assert.deepEqual((await campaignService(new CampaignStore(file), stripe).read()).metrics,
-    { eligible: 1, links: 1, conversions: 1, conversionRate: 100 });
+    { eligible: 2, links: 2, conversions: 1, conversionRate: 50 });
 });

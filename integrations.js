@@ -44,14 +44,14 @@ export async function generateOffer(goal, key, request = fetch) {
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       signal: AbortSignal.timeout(20000),
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: 'Draft a win-back campaign from the merchant goal. Return an integer percentage from 1 to 20 and a short friendly opening message. The server appends the offer terms. Do not put any price, discount, number, links, or promises in the opening.' }] },
+        systemInstruction: { parts: [{ text: 'Draft a win-back campaign from the merchant goal. Propose a discount from 1 to 20 percent for former monthly subscribers (discount) and for former annual subscribers (annualDiscount), and a short friendly opening that works for both. The server appends the offer terms. Do not put any price, discount, number, links, or promises in the opening.' }] },
         contents: [{ parts: [{ text: goal }] }],
         generationConfig: {
           responseMimeType: 'application/json',
           responseJsonSchema: {
             type: 'object',
-            properties: { discount: { type: 'integer' }, opening: { type: 'string' } },
-            required: ['discount', 'opening']
+            properties: { discount: { type: 'integer' }, annualDiscount: { type: 'integer' }, opening: { type: 'string' } },
+            required: ['discount', 'annualDiscount', 'opening']
           }
         }
       })
