@@ -42,9 +42,13 @@ function offersWithOverrides(proposed, overrides) {
   }));
 }
 
-function canContact(customer) {
+function syntheticSubscriber(customer) {
   return !customer.deleted && customer.livemode === false && customer.email?.endsWith('@example.invalid') &&
-    customer.metadata?.campaignos_demo === 'true' && customer.metadata?.marketing_opt_out === 'false';
+    customer.metadata?.campaignos_demo === 'true' && customer.metadata?.campaignos_role !== 'merchant';
+}
+
+function canContact(customer) {
+  return syntheticSubscriber(customer) && customer.metadata?.marketing_opt_out === 'false';
 }
 
 function previousPrice(subscription) {
@@ -55,32 +59,62 @@ function previousPrice(subscription) {
     price.billing_scheme === 'per_unit' && price.unit_amount > 0 ? price : undefined;
 }
 
-async function eligibleRecipients(stripe) {
-  const cutoff = Math.floor(Date.now() / 1000) - cancellationWindow;
-  const recipients = [];
-  for await (const customer of stripeList(stripe, '/customers')) {
-    if (!canContact(customer)) continue;
-    const price = await eligiblePrice(stripe, customer.id, cutoff);
-    if (!price) continue;
-    const intervalCount = price.recurring.interval_count ?? 1;
-    const persona = price.recurring.interval === 'year' && intervalCount === 1 ? 'annual' :
-      price.recurring.interval === 'month' && intervalCount === 1 ? 'monthly' : null;
-    if (!persona) continue;
-    recipients.push({
-      customerId: customer.id, email: customer.email, price: price.id, persona,
-      currency: price.currency, renewalAmount: price.unit_amount, checkoutUrl: null, convertedAt: null
-    });
+async function subscriptionHistory(stripe, customerId) {
+  let latest;
+  let active = false;
+  for await (const sub of stripeList(stripe, '/subscriptions', { customer: customerId, status: 'all' })) {
+    if (sub.status !== 'canceled' && sub.status !== 'incomplete_expired') active = true;
+    if (sub.status === 'canceled' && sub.ended_at && (!latest || sub.ended_at > latest.ended_at)) latest = sub;
   }
-  return recipients;
+  return { latest, active };
 }
 
-async function eligiblePrice(stripe, customerId, cutoff = Math.floor(Date.now() / 1000) - cancellationWindow) {
-  let latest;
-  for await (const sub of stripeList(stripe, '/subscriptions', { customer: customerId, status: 'all' })) {
-    if (sub.status !== 'canceled' && sub.status !== 'incomplete_expired') return;
-    if (sub.status === 'canceled' && sub.ended_at >= cutoff && (!latest || sub.ended_at > latest.ended_at)) latest = sub;
+function personaFor(price) {
+  if (!price || (price.recurring.interval_count ?? 1) !== 1) return null;
+  return { month: 'monthly', year: 'annual' }[price.recurring.interval] ?? null;
+}
+
+async function stripeAudience(stripe, merchantId) {
+  const customers = [];
+  for await (const customer of stripeList(stripe, '/customers')) {
+    if (syntheticSubscriber(customer) && customer.id !== merchantId) customers.push(customer);
   }
-  return latest && previousPrice(latest);
+  const rows = [];
+  const cutoff = Math.floor(Date.now() / 1000) - cancellationWindow;
+  for (let i = 0; i < customers.length; i += 5) {
+    rows.push(...await Promise.all(customers.slice(i, i + 5).map(async customer => {
+      const { latest, active } = await subscriptionHistory(stripe, customer.id);
+      const price = latest && previousPrice(latest);
+      const persona = personaFor(price);
+      const consent = customer.metadata.marketing_opt_out;
+      const status = consent === 'true' ? 'opted_out' :
+        consent !== 'false' ? 'consent_missing' :
+        active ? 'active' :
+        !latest ? 'no_cancellation' :
+        latest.ended_at < cutoff ? 'outside_window' :
+        !persona ? 'unsupported_plan' : 'eligible';
+      return {
+        customerId: customer.id, name: customer.name || null, email: customer.email,
+        status, persona, canceledAt: latest?.ended_at ?? null, price: price?.id,
+        currency: price?.currency, renewalAmount: price?.unit_amount
+      };
+    })));
+  }
+  return rows;
+}
+
+function segmentFor(input = { personas, days: 30 }) {
+  if (!input || !Array.isArray(input.personas) || !input.personas.length ||
+      !input.personas.every(persona => personas.includes(persona)) ||
+      ![7, 14, 30].includes(input.days)) {
+    throw new AppError(400, 'Choose at least one persona and a 7-, 14-, or 30-day cancellation window.');
+  }
+  return { personas: [...new Set(input.personas)], days: input.days };
+}
+
+async function eligiblePrice(stripe, customerId, cutoff) {
+  const { latest, active } = await subscriptionHistory(stripe, customerId);
+  return !active && latest?.ended_at >= cutoff ? previousPrice(latest) : undefined;
 }
 
 export class CampaignStore {
@@ -120,7 +154,7 @@ export function publicCampaign(campaign) {
       discount: offers?.[persona]?.discount ?? discount }));
   const links = recipients.filter(recipient => recipient.checkoutUrl || recipient.claimIssued).length;
   const conversions = recipients.filter(recipient => recipient.convertedAt).length;
-  return { id, status, goal, discount, message, offers, recipients, billedRecoveries: campaign.recipients.filter(r => r.billedAt).length, metrics: {
+  return { id, status, goal, discount, message, offers, segment: campaign.segment, recipients, billedRecoveries: campaign.recipients.filter(r => r.billedAt).length, metrics: {
     eligible: recipients.length, links, conversions,
     conversionRate: links ? Math.round(100 * conversions / links) : 0
   } };
@@ -145,19 +179,31 @@ export function campaignService(store, stripe, generate, origin, billing = null)
 
   return {
     read: async () => publicCampaign(await store.read()),
-    draft: (goal, settings) => store.run(async current => {
+    audience: async () => (await stripeAudience(stripe, billing?.customerId)).map(({ price, ...subscriber }) => subscriber),
+    draft: (goal, settings, selection) => store.run(async current => {
       if (current?.status === 'approved') throw new AppError(409, 'This campaign is already approved.');
       if (typeof goal !== 'string' || !goal.trim() || goal.length > 1000) {
         throw new AppError(400, 'Enter a goal between 1 and 1,000 characters.');
       }
       const overrides = discountsFor(settings);
-      const recipients = await eligibleRecipients(stripe);
-      if (!recipients.length) throw new AppError(422, 'No eligible synthetic subscribers. Seed test data first.');
-      const draft = await generate(goal.trim());
+      const segment = segmentFor(selection);
+      const cutoff = Math.floor(Date.now() / 1000) - segment.days * 86400;
+      const recipients = (await stripeAudience(stripe, billing?.customerId))
+        .filter(row => row.status === 'eligible' && segment.personas.includes(row.persona) && row.canceledAt >= cutoff)
+        .map(({ customerId, email, price, persona, currency, renewalAmount }) =>
+          ({ customerId, email, price, persona, currency, renewalAmount, checkoutUrl: null, convertedAt: null }));
+      if (!recipients.length) throw new AppError(422, 'No eligible subscribers match this segment.');
+      const context = [
+        goal.trim(),
+        `Selected personas: ${segment.personas.join(', ')}. Cancellation window: ${segment.days} days.`,
+        ...segment.personas.filter(persona => overrides[persona] != null)
+          .map(persona => `Merchant-selected ${persona} discount: ${overrides[persona]}%.`)
+      ];
+      const draft = await generate(context.join('\n'));
       const suggestions = { monthly: draft.discount, annual: draft.annualDiscount ?? draft.discount };
       const proposedOffers = Object.fromEntries(personas.map(persona => [persona, offerFor(draft, suggestions[persona])]));
       const offers = offersWithOverrides(proposedOffers, overrides);
-      const campaign = { id: randomUUID(), status: 'draft', goal: goal.trim(), ...offers.monthly, offers, proposedOffers, recipients };
+      const campaign = { id: randomUUID(), status: 'draft', goal: goal.trim(), ...offers.monthly, offers, proposedOffers, segment, recipients };
       await store.save(campaign);
       return publicCampaign(campaign);
     }),
@@ -207,7 +253,8 @@ export function campaignService(store, stripe, generate, origin, billing = null)
         throw new AppError(409, 'Customer is no longer eligible.');
       }
       if (recipient.convertedAt) throw new AppError(409, 'Customer has already converted.');
-      if ((await eligiblePrice(stripe, customerId))?.id !== recipient.price) throw new AppError(409, 'Customer subscription is no longer eligible.');
+      const cutoff = Math.floor(Date.now() / 1000) - (campaign.segment?.days ?? 30) * 86400;
+      if ((await eligiblePrice(stripe, customerId, cutoff))?.id !== recipient.price) throw new AppError(409, 'Customer subscription is no longer eligible.');
       const discount = campaign.offers ? campaign.offers[recipient.persona]?.discount : campaign.discount;
       if (!validDiscount(discount)) {
         throw new AppError(409, 'Invalid approved discount.');

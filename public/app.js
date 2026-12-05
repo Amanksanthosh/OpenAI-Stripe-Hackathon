@@ -1,152 +1,359 @@
 const byId = id => document.getElementById(id);
-const notice = byId('notice');
+const names = { monthly: 'Former monthly subscribers', annual: 'Former annual subscribers' };
+const statusLabels = {
+  eligible: 'Eligible', opted_out: 'Opted out', consent_missing: 'Consent missing',
+  active: 'Already subscribed', no_cancellation: 'No canceled plan',
+  outside_window: 'Outside 30-day window', unsupported_plan: 'Unsupported plan'
+};
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const state = {
+  step: 0, campaign: null, audience: null, days: 30, segments: Object.keys(names),
+  discounts: {}, dirty: false, billing: null, approvedRefresh: false
+};
 
-async function api(path = '', body) {
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+async function api(path, body) {
   const options = body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   };
-  const response = await fetch('/api/campaign' + path, options);
+  const response = await fetch(path, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) throw new Error(result.error || 'Something went wrong. Try again.');
   return result;
 }
 
-const personaLabels = { monthly: 'Former monthly subscribers', annual: 'Former annual subscribers' };
+const campaignApi = (suffix = '', body) => api('/api/campaign' + suffix, body);
+const approved = () => state.campaign?.status === 'approved';
+const currentDraft = () => state.campaign && !state.dirty;
 
-function renderOffers(campaign, approved) {
-  const form = byId('offer-controls');
-  const summary = byId('offer-summary');
-  form.hidden = !campaign.offers || approved;
-  summary.hidden = !campaign.offers || !approved;
-  if (!campaign.offers) return;
-  byId('save-offers').disabled = true;
-  const cards = Object.entries(campaign.offers).map(([persona, offer]) => {
-    const card = document.createElement('article');
-    const count = campaign.recipients.filter(recipient => recipient.persona === persona).length;
-    const title = document.createElement('h3');
-    title.textContent = personaLabels[persona];
-    const detail = document.createElement('p');
-    detail.textContent = `${count} eligible · ${offer.discount}% off · ${offer.source === 'ai' ? 'AI suggestion' : 'Merchant override'}`;
-    const copy = document.createElement('p');
-    copy.textContent = offer.message;
-    card.append(title, detail, copy);
-    if (!approved) {
-      const label = document.createElement('label');
-      label.textContent = 'Discount (%)';
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.name = persona;
-      input.min = '1';
-      input.max = '20';
-      input.step = '1';
-      input.placeholder = `AI suggests ${offer.suggestedDiscount}%`;
-      if (offer.source === 'merchant') input.value = offer.discount;
-      label.append(input);
-      card.append(label);
-    }
+function showNotice(message, error = false) {
+  const notice = byId('notice');
+  notice.textContent = message;
+  notice.hidden = !message;
+  notice.classList.toggle('error', error);
+}
+
+async function run(button, action) {
+  showNotice('');
+  button.disabled = true;
+  try {
+    await action();
+  } catch (error) {
+    showNotice(error.message, true);
+  } finally {
+    button.disabled = false;
+    updateActions();
+  }
+}
+
+function money(amount, currency) {
+  const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency });
+  return formatter.format(amount / 10 ** formatter.resolvedOptions().maximumFractionDigits);
+}
+
+function matchingRows() {
+  const cutoff = Math.floor(Date.now() / 1000) - state.days * 86400;
+  return (state.audience ?? []).filter(row => row.status === 'eligible' && row.canceledAt >= cutoff);
+}
+
+function targetCount() {
+  return matchingRows().filter(row => state.segments.includes(row.persona)).length;
+}
+
+function renderAudience() {
+  if (!state.audience) return;
+  const totals = { eligible: 0, opted_out: 0 };
+  for (const row of state.audience) {
+    if (row.status in totals) totals[row.status]++;
+  }
+  byId('audience-stats').replaceChildren(...[
+    ['Stripe subscribers', state.audience.length], ['Eligible in last 30 days', totals.eligible], ['Marketing opt-outs', totals.opted_out]
+  ].map(([label, value]) => {
+    const card = element('div', undefined, 'metric');
+    card.append(element('strong', value), element('span', label));
     return card;
-  });
-  (approved ? summary : byId('personas')).replaceChildren(...cards);
+  }));
+  const query = byId('search').value.trim().toLowerCase();
+  const rows = state.audience.filter(row => [row.name, row.email].some(value => value?.toLowerCase().includes(query)));
+  byId('audience-status').textContent = rows.length ? '' : 'No subscribers found.';
+  byId('subscribers').hidden = !rows.length;
+  byId('subscriber-rows').replaceChildren(...rows.map(row => {
+    const tr = document.createElement('tr');
+    const identity = element('td', row.name || row.email);
+    if (row.name) identity.append(element('span', row.email, 'subtle'));
+    const plan = row.persona ? names[row.persona].replace('Former ', '').replace(' subscribers', '') : '—';
+    const detail = row.currency && row.renewalAmount ? `${plan} · ${money(row.renewalAmount, row.currency)} ${row.currency.toUpperCase()}` : plan;
+    const eligibility = document.createElement('td');
+    eligibility.append(element('span', statusLabels[row.status] ?? row.status,
+      'tag ' + (row.status === 'eligible' ? 'good' : row.status === 'opted_out' ? 'excluded' : '')));
+    tr.append(identity, element('td', detail), element('td', row.canceledAt ? dateFormat.format(row.canceledAt * 1000) : '—'), eligibility);
+    return tr;
+  }));
 }
 
-function renewalLabel(recipient) {
-  if (!recipient.currency || !Number.isInteger(recipient.renewalAmount)) return '';
-  const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency: recipient.currency });
-  const exponent = formatter.resolvedOptions().maximumFractionDigits;
-  const amount = recipient.renewalAmount / 10 ** exponent;
-  const first = (recipient.renewalAmount - Math.round(recipient.renewalAmount * recipient.discount / 100)) / 10 ** exponent;
-  return ` · ${formatter.format(first)} first payment · then ${formatter.format(amount)} per ${recipient.persona === 'annual' ? 'year' : 'month'}`;
+async function loadAudience() {
+  try {
+    state.audience = await api('/api/audience');
+    renderAudience();
+    if (state.step === 1) renderSegments();
+    updateActions();
+  } catch (error) {
+    byId('audience-status').textContent = state.audience ? 'Refresh failed. Showing the last loaded subscribers.' : 'Stripe subscribers could not be loaded.';
+    throw error;
+  }
 }
 
-function render(campaign) {
-  byId('campaign').hidden = !campaign;
+function renderSegments() {
+  const matching = matchingRows();
+  byId('days').value = state.days;
+  byId('days').disabled = approved();
+  byId('segment-options').replaceChildren(...Object.entries(names).map(([persona, name]) => {
+    const box = element('label', undefined, 'card');
+    const select = document.createElement('input');
+    select.type = 'checkbox';
+    select.checked = state.segments.includes(persona);
+    select.disabled = approved();
+    select.addEventListener('change', () => {
+      state.segments = select.checked ? [...state.segments, persona] : state.segments.filter(value => value !== persona);
+      state.dirty = true;
+      renderSegments();
+      selectPersonaFocus(persona);
+      updateActions();
+    });
+    select.value = persona;
+    const count = matching.filter(row => row.persona === persona).length;
+    box.append(select, name, element('p', `${count} eligible`, 'subtle'));
+    return box;
+  }));
+  byId('segment-count').textContent = approved()
+    ? `${state.campaign.recipients.length} subscribers in the approved audience.`
+    : `${targetCount()} eligible subscribers selected. Opt-outs are excluded automatically.`;
+}
+
+function selectPersonaFocus(persona) {
+  for (const input of byId('segment-options').querySelectorAll('input')) {
+    if (input.value === persona) input.focus();
+  }
+}
+
+function renderDiscounts() {
+  byId('discount-options').replaceChildren(...state.segments.map(persona => {
+    const card = element('article', undefined, 'card');
+    const amount = document.createElement('input');
+    amount.type = 'number';
+    amount.name = persona;
+    amount.min = '1';
+    amount.max = '20';
+    amount.step = '1';
+    amount.placeholder = 'AI suggestion';
+    amount.value = state.discounts[persona] ?? '';
+    amount.disabled = approved();
+    amount.addEventListener('input', () => {
+      state.discounts[persona] = amount.value === '' ? null : Number(amount.value);
+      state.dirty = true;
+      updateActions();
+    });
+    const label = element('label', 'Discount (%)');
+    label.append(amount);
+    const locked = state.campaign?.offers?.[persona]?.discount ?? state.campaign?.discount;
+    card.append(element('h3', names[persona]),
+      approved() ? element('p', `${locked}% approved`) : label);
+    return card;
+  }));
+}
+
+function renderDraft() {
+  const draft = byId('draft-summary');
+  const campaign = state.campaign;
+  draft.replaceChildren();
   if (!campaign) return;
-  const approved = campaign.status === 'approved';
-  byId('draft').hidden = approved;
-  byId('approve').disabled = false;
-  renderOffers(campaign, approved);
-  byId('message').hidden = Boolean(campaign.offers);
-  byId('offer').textContent = campaign.offers ? (approved ? 'Campaign approved' : 'Review your campaign') : `${campaign.discount}% off · ${approved ? 'Approved' : 'Draft'}`;
-  byId('message').textContent = campaign.message;
-  byId('approve').hidden = approved;
-  const { conversions, links, conversionRate, eligible } = campaign.metrics;
-  byId('merchant-billing').hidden = !approved;
-  if (approved && !byId('billing-summary').textContent) {
-    byId('billing-summary').textContent = '$2 per verified recovery in the Stripe sandbox.';
+  if (state.dirty) {
+    draft.append(element('p', 'Your setup changed. Generate a fresh draft to review the updated campaign.', 'callout'));
+    return;
   }
-  if (conversions && new URLSearchParams(location.search).get('checkout') === 'success') {
-    notice.textContent = 'Stripe confirmed payment.';
+  const grid = element('div', undefined, 'card-grid');
+  for (const persona of state.segments) {
+    const offer = campaign.offers?.[persona];
+    if (!offer && campaign.offers) continue;
+    const card = element('article', undefined, 'card');
+    const count = campaign.recipients.filter(row => row.persona === persona).length;
+    card.append(element('h3', names[persona]),
+      element('p', `${offer?.discount ?? campaign.discount}% off · ${count} recipients`, 'tag good'),
+      element('p', offer?.message ?? campaign.message));
+    grid.append(card);
   }
-  byId('metrics').textContent = `${conversions} paid / ${links} links shared (${conversionRate}%). ${eligible} eligible.`;
-  const rows = campaign.recipients.map(recipient => {
+  draft.append(grid);
+}
+
+function renderBilling() {
+  const config = state.billing;
+  const ready = config?.mode === 'recovery';
+  const fee = ready ? money(config.recoveryFee, config.currency) : null;
+  const choices = [
+    ['Pay per verified recovery', ready ? 'Selected' : 'Setup required',
+      ready ? `${fee} for each subscriber who returns and completes their first payment. Stripe Billing adds these recoveries to Vogue’s invoice.` : 'Connect the test Stripe Billing subscription to activate outcome-based billing.', ready],
+    ['Monthly subscription', 'Available model', 'A fixed monthly amount using a recurring Stripe Billing price.', false],
+    ['Prepaid campaign credits', 'Available model', 'Credit bundles and usage drawdown using Stripe Billing credits.', false]
+  ];
+  byId('billing-options').replaceChildren(...choices.map(([label, status, description, selected]) => {
+    const card = element('article', undefined, selected ? 'billing-choice selected' : 'billing-choice');
+    const title = element('h3', label);
+    title.append(element('span', status, selected ? 'tag good' : 'tag'));
+    card.append(title, element('p', description));
+    if (!selected && status === 'Available model') card.append(element('small', 'Not enabled for this demo.', 'subtle'));
+    return card;
+  }));
+  const count = currentDraft() ? state.campaign.recipients.length : targetCount();
+  byId('billing-estimate').textContent = ready
+    ? `Estimated campaign charge: ${money(0, config.currency)}–${money(count * config.recoveryFee, config.currency)} for ${count} eligible subscribers. The final amount is based on paid recoveries.`
+    : 'No merchant billing model is active for this workspace.';
+  byId('billing-preview').hidden = !ready;
+}
+
+function renderLaunch() {
+  const campaign = state.campaign;
+  byId('launch-summary').hidden = !approved();
+  if (!approved()) return;
+  const { conversions, links, conversionRate } = campaign.metrics;
+  byId('results').textContent = `${conversions} paid · ${links} offer links issued · ${conversionRate}% conversion`;
+  byId('offer-links').replaceChildren(...campaign.recipients.map(recipient => {
     const row = document.createElement('li');
-    const offer = recipient.persona ? ` · ${recipient.persona} · ${recipient.discount}% off${renewalLabel(recipient)}` : '';
-    row.textContent = recipient.email + offer + (recipient.convertedAt ? ' · Converted' : '');
-    if (approved && !recipient.convertedAt) {
-      const button = document.createElement('button');
-      button.textContent = recipient.claimIssued ? 'Copy offer link' : 'Create offer link';
+    const detail = element('span', recipient.email + (recipient.convertedAt ? ' · Converted' : ''));
+    if (recipient.currency && recipient.renewalAmount) {
+      const first = recipient.renewalAmount - Math.round(recipient.renewalAmount * recipient.discount / 100);
+      detail.append(element('small', `${money(first, recipient.currency)} first payment · then ${money(recipient.renewalAmount, recipient.currency)} per ${recipient.persona === 'annual' ? 'year' : 'month'}`, 'subtle'));
+    }
+    row.append(detail);
+    if (!recipient.convertedAt) {
+      const button = element('button', recipient.claimIssued ? 'Copy offer link' : 'Create offer link');
       button.addEventListener('click', () => run(button, async () => {
-        const { url } = await api('/claim-link', { customerId: recipient.customerId });
-        const current = await api();
-        render(current);
+        const { url } = await campaignApi('/claim-link', { customerId: recipient.customerId });
+        state.campaign = await campaignApi();
+        renderLaunch();
         try {
           await navigator.clipboard.writeText(url);
-          notice.textContent = 'Offer link copied.';
+          showNotice('Offer link copied.');
         } catch {
-          notice.textContent = url;
+          showNotice(url);
+          const link = element('a', 'Open offer');
+          link.href = url;
+          byId('notice').append(' ', link);
         }
       }));
       row.append(button);
     }
     return row;
-  });
-  byId('recipients').replaceChildren(...rows);
+  }));
 }
 
-async function run(button, action) {
-  notice.textContent = '';
-  button.disabled = true;
-  try {
-    await action();
-  } catch (error) {
-    notice.textContent = error.message;
-  } finally {
-    if (button !== byId('save-offers')) button.disabled = false;
+function updateActions() {
+  byId('to-discounts').disabled = !approved() && !targetCount();
+  byId('review-billing').disabled = !currentDraft();
+  byId('generate-form').hidden = approved();
+  byId('generate').disabled = !targetCount();
+  byId('approve').hidden = approved();
+  byId('approve').disabled = !currentDraft();
+  const status = byId('campaign-status');
+  status.hidden = !state.campaign;
+  status.textContent = approved() ? 'Approved' : 'Draft';
+}
+
+function go(step) {
+  state.step = step;
+  document.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = Number(panel.dataset.panel) !== step; });
+  document.querySelectorAll('[data-step]').forEach(button => {
+    if (Number(button.dataset.step) === step) button.setAttribute('aria-current', 'step');
+    else button.removeAttribute('aria-current');
+  });
+  if (step === 1) renderSegments();
+  if (step === 2) renderDiscounts();
+  if (step === 3) renderDraft();
+  if (step === 4) {
+    renderBilling();
+    renderLaunch();
   }
+  updateActions();
 }
 
-byId('draft').addEventListener('submit', event => {
-  event.preventDefault();
-  run(event.submitter, async () => render(await api('', { goal: byId('goal').value })));
+function loadSettings(campaign) {
+  state.campaign = campaign;
+  if (!campaign) return;
+  state.segments = campaign.segment?.personas ?? [...new Set(campaign.recipients.map(row => row.persona).filter(Boolean))];
+  if (!state.segments.length) state.segments = Object.keys(names);
+  state.days = campaign.segment?.days ?? 30;
+  state.discounts = Object.fromEntries(Object.entries(campaign.offers ?? {})
+    .map(([persona, offer]) => [persona, offer.source === 'merchant' ? offer.discount : null]));
+  byId('goal').value = campaign.goal;
+}
+
+document.querySelectorAll('[data-step], [data-next]').forEach(button => button.addEventListener('click', () =>
+  go(Number(button.dataset.step ?? button.dataset.next))));
+byId('search').addEventListener('input', renderAudience);
+byId('refresh-audience').addEventListener('click', event => run(event.currentTarget, loadAudience));
+byId('days').addEventListener('change', event => {
+  state.days = Number(event.target.value);
+  state.dirty = true;
+  renderSegments();
+  updateActions();
 });
-byId('offer-controls').addEventListener('input', () => {
-  byId('save-offers').disabled = false;
-  byId('approve').disabled = true;
+byId('goal').addEventListener('input', () => {
+  state.dirty = true;
+  renderDraft();
+  updateActions();
 });
-byId('offer-controls').addEventListener('submit', event => {
+byId('discount-form').addEventListener('submit', event => {
   event.preventDefault();
-  const discounts = Object.fromEntries([...new FormData(event.currentTarget)].map(([name, value]) =>
-    [name, value === '' ? null : Number(value)]));
+  go(3);
+});
+byId('generate-form').addEventListener('submit', event => {
+  event.preventDefault();
   run(event.submitter, async () => {
-    try {
-      render(await api('/offers', { discounts }));
-    } catch (error) {
-      byId('save-offers').disabled = false;
-      throw error;
-    }
+    const discounts = Object.fromEntries(state.segments.map(persona => [persona, state.discounts[persona] ?? null]));
+    loadSettings(await campaignApi('', {
+      goal: byId('goal').value, discounts, segment: { personas: state.segments, days: state.days }
+    }));
+    state.dirty = false;
+    renderDraft();
   });
 });
-byId('approve').addEventListener('click', event =>
-  run(event.currentTarget, async () => render(await api('/approve', {}))));
-byId('sync-billing').addEventListener('click', event => run(event.currentTarget, async () => {
-  const campaign = await api('/billing', {});
-  const preview = await api('/billing');
-  if (!preview) return;
-  const amount = new Intl.NumberFormat(undefined, { style: 'currency', currency: preview.currency }).format(preview.amount / 100);
-  byId('billing-summary').textContent = `Stripe upcoming invoice: ${amount}. ${campaign.billedRecoveries} recoveries reported by this campaign. Stripe may take a moment to aggregate new usage.`;
+byId('approve').addEventListener('click', event => run(event.currentTarget, async () => {
+  state.campaign = await campaignApi('/approve', {});
+  go(4);
 }));
-api().then(render).catch(error => { notice.textContent = error.message; });
-if (new URLSearchParams(location.search).get('checkout') === 'success') {
-  notice.textContent = 'Checkout completed. The dashboard updates once Stripe confirms payment.';
-}
-setInterval(() => { if (byId('draft').hidden) api().then(render).catch(() => {}); }, 5000);
+byId('refresh-invoice').addEventListener('click', event => run(event.currentTarget, async () => {
+  const campaign = await campaignApi('/billing', {});
+  const invoice = await campaignApi('/billing');
+  byId('invoice-summary').textContent = invoice
+    ? `Upcoming Vogue test invoice: ${money(invoice.amount, invoice.currency)} · ${invoice.recoveries} recoveries this billing period · ${campaign?.billedRecoveries ?? 0} reported by this campaign.`
+    : 'No test invoice is available.';
+}));
+
+Promise.allSettled([loadAudience(), campaignApi().then(loadSettings), campaignApi('/billing-options').then(billing => {
+  state.billing = billing;
+})]).then(results => {
+  const error = results.find(result => result.status === 'rejected');
+  if (error) showNotice(error.reason.message, true);
+  const completed = new URLSearchParams(location.search).get('checkout') === 'success';
+  go(completed ? 4 : state.step);
+});
+setInterval(async () => {
+  if (state.step !== 4 || !approved() || state.approvedRefresh) return;
+  state.approvedRefresh = true;
+  try {
+    const campaign = await campaignApi();
+    if (JSON.stringify(campaign.metrics) !== JSON.stringify(state.campaign.metrics)) {
+      state.campaign = campaign;
+      renderLaunch();
+    }
+  } catch {
+    // Keep the latest displayed results if the polling request fails.
+  } finally {
+    state.approvedRefresh = false;
+  }
+}, 5000);

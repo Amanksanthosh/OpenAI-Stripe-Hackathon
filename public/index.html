@@ -2,37 +2,69 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CampaignOS Lite</title>
+<title>Win-back campaign · CampaignOS Lite</title>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.js"></script>
+<header class="topbar">
+  <div class="brand"><span class="brand-mark" aria-hidden="true">C</span> CampaignOS <span>Lite</span></div>
+  <div class="account">Vogue <span class="tag">Demo workspace</span></div>
+</header>
 <main>
-  <header><p class="eyebrow">RETENTION WORKSPACE</p><h1>CampaignOS Lite</h1></header>
-  <form id="draft">
-    <label for="goal">Win-back goal</label>
-    <textarea id="goal" maxlength="1000" required placeholder="Win back subscribers who canceled this month"></textarea>
-    <button>Generate draft</button>
-  </form>
-  <p id="notice" role="status"></p>
-  <section id="campaign" hidden>
-    <h2 id="offer"></h2>
-    <p id="message"></p>
-    <form id="offer-controls" hidden>
-      <h2>Discounts by persona</h2>
-      <p>Set a discount from 1–20% for the first payment. Leave it blank to use the AI suggestion.</p>
-      <div id="personas"></div>
-      <button id="save-offers" type="submit" disabled>Save discounts</button>
-    </form>
-    <section id="offer-summary" hidden></section>
-    <button id="approve">Approve campaign</button>
-    <h2>Conversions</h2>
-    <p id="metrics"></p>
-    <h2>Eligible recipients</h2>
-    <ul id="recipients"></ul>
-    <div id="merchant-billing" hidden>
-      <h2>Vogue billing preview</h2>
-      <p id="billing-summary"></p>
-      <button id="sync-billing">Refresh Stripe invoice preview</button>
+  <div class="page-head">
+    <div><h1>Subscriber win-back</h1><p>Bring canceled subscribers back with a tailored offer.</p></div>
+    <span id="campaign-status" class="tag" hidden></span>
+  </div>
+  <div class="workspace">
+    <nav aria-label="Campaign setup" class="steps">
+      <button type="button" data-step="0"><span>1</span> Subscribers</button>
+      <button type="button" data-step="1"><span>2</span> Segments</button>
+      <button type="button" data-step="2"><span>3</span> Discounts</button>
+      <button type="button" data-step="3"><span>4</span> Draft</button>
+      <button type="button" data-step="4"><span>5</span> Billing &amp; approval</button>
+    </nav>
+    <div class="content">
+      <section class="panel" data-panel="0">
+        <div class="section-head"><div><h2>Stripe subscribers</h2><p>Browse the test subscribers and their campaign eligibility.</p></div><button id="refresh-audience" class="secondary" type="button">Refresh from Stripe</button></div>
+        <div class="stats" id="audience-stats"></div>
+        <label class="search">Find a subscriber <input type="search" id="search" placeholder="Search name or email"></label>
+        <p id="audience-status" role="status">Loading subscribers…</p>
+        <div class="table-wrap"><table id="subscribers" hidden><thead><tr><th scope="col">Subscriber</th><th scope="col">Previous plan</th><th scope="col">Canceled</th><th scope="col">Eligibility</th></tr></thead><tbody id="subscriber-rows"></tbody></table></div>
+        <footer><button type="button" data-next="1">Build a segment</button></footer>
+      </section>
+      <section class="panel" data-panel="1" hidden>
+        <div class="section-head"><div><h2>Build a segment</h2><p>Choose which former subscribers should receive this campaign.</p></div></div>
+        <label for="days">Canceled within</label>
+        <select id="days" name="days"><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30" selected>Last 30 days</option></select>
+        <fieldset><legend>Subscriber personas</legend><div id="segment-options" class="card-grid"></div></fieldset>
+        <p id="segment-count" class="callout"></p>
+        <footer><button type="button" class="secondary" data-next="0">Back</button><button type="button" data-next="2" id="to-discounts">Set discounts</button></footer>
+      </section>
+      <section class="panel" data-panel="2" hidden>
+        <div class="section-head"><div><h2>Set discounts</h2><p>Set a first-payment discount for each persona, or let AI suggest one. Maximum 20%.</p></div></div>
+        <form id="discount-form"><div id="discount-options" class="card-grid"></div>
+          <footer><button type="button" class="secondary" data-next="1">Back</button><button type="submit">Continue to draft</button></footer>
+        </form>
+      </section>
+      <section class="panel" data-panel="3" hidden>
+        <div class="section-head"><div><h2>Generate the campaign draft</h2><p>Describe your goal and review the message for each selected persona.</p></div></div>
+        <form id="generate-form">
+          <label for="goal">Campaign goal</label>
+          <textarea id="goal" maxlength="1000" required placeholder="Win back former subscribers with a first-payment offer."></textarea>
+          <button type="submit" id="generate">Generate draft</button>
+        </form>
+        <div id="draft-summary"></div>
+        <footer><button type="button" class="secondary" data-next="2">Back</button><button type="button" data-next="4" id="review-billing">Review billing</button></footer>
+      </section>
+      <section class="panel" data-panel="4" hidden>
+        <div class="section-head"><div><h2>Billing &amp; approval</h2><p>Review what Vogue pays CampaignOS. Readers pay separately through Stripe Checkout.</p></div></div>
+        <div id="billing-options" class="billing-options"></div>
+        <p id="billing-estimate" class="callout"></p>
+        <div id="billing-preview" class="invoice"><span id="invoice-summary">Check the upcoming test invoice in Stripe.</span><button id="refresh-invoice" type="button" class="secondary">Refresh invoice preview</button></div>
+        <div id="launch-summary" hidden><h3>Campaign results</h3><p id="results"></p><ul id="offer-links" class="offer-links"></ul></div>
+        <footer><button type="button" class="secondary" data-next="3">Back</button><button type="button" id="approve">Approve campaign</button></footer>
+      </section>
+      <p id="notice" class="notice" role="status" hidden></p>
     </div>
-  </section>
+  </div>
 </main>
 </html>

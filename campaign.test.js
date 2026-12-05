@@ -16,11 +16,12 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
   };
   const annual = { ...customer, id: 'cus_annual', email: 'annual@example.invalid' };
   const optedOut = { ...customer, id: 'cus_out', metadata: { ...customer.metadata, marketing_opt_out: 'true' } };
+  const missingConsent = { ...customer, id: 'cus_no_consent', metadata: { campaignos_demo: 'true' } };
   const untagged = { ...customer, id: 'cus_other', metadata: {} };
   const calls = [];
   const stripe = async (path, opts) => {
     calls.push([path, opts]);
-    if (path === '/customers') return { data: [customer, annual, optedOut, untagged] };
+    if (path === '/customers') return { data: [customer, annual, optedOut, missingConsent, untagged] };
     if (path === '/customers/cus_good') return customer;
     if (path === '/customers/cus_annual') return annual;
     if (path === '/subscriptions') {
@@ -49,6 +50,14 @@ test('approval, discount cap, current consent, and paid conversion', async t => 
   };
   const service = campaignService(new CampaignStore(file), stripe,
     async () => ({ discount: 65, annualDiscount: 14, opening: 'Come back for 65% off!' }), 'http://localhost:3000', billing);
+  const audience = await service.audience();
+  assert.deepEqual(audience.map(row => row.status), ['eligible', 'eligible', 'opted_out', 'consent_missing']);
+  assert(audience.every(row => !Object.hasOwn(row, 'price')));
+  await assert.rejects(service.draft('Invalid segment', {}, { personas: [], days: 7 }), { status: 400 });
+  const annualOnly = await service.draft('Annual readers only', { annual: 12 }, { personas: ['annual'], days: 7 });
+  assert.deepEqual(annualOnly.recipients.map(item => item.customerId), [annual.id]);
+  assert.equal(annualOnly.offers.annual.discount, 12);
+  assert.deepEqual(annualOnly.segment, { personas: ['annual'], days: 7 });
   const draft = await service.draft('Win back last month’s cancellations');
   assert.deepEqual(draft.recipients.map(item => item.customerId), ['cus_good', 'cus_annual']);
   assert.equal(draft.offers.annual.discount, 14);

@@ -15,6 +15,7 @@ export async function loadBillingConfig() {
 export function recoveryBilling(stripe, config) {
   if (!config) return null;
   return {
+    customerId: config.customerId, unitAmount: recoveryFee, currency: 'usd',
     record: (sessionId, reportedAt) => stripe('/billing/meter_events', {
       method: 'POST', idempotencyKey: `campaignos:${sessionId}`, fields: {
         event_name: config.eventName, identifier: sessionId,

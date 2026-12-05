@@ -6,7 +6,7 @@ Single-campaign hackathon demo. Requires Node 22+ and the organizer's Stripe tes
 
 Run `node --env-file=.env seed.js` to create three synthetic customers with recently canceled trial subscriptions. The eligible USD monthly subscriber has a saved Stripe test card. The eligible EUR annual subscriber exercises the card-entry fallback. A second monthly subscriber is opted out. The campaign only reads monthly and annual subscriptions for test customers marked `campaignos_demo=true` with explicit `marketing_opt_out=false`. It keeps each eligible customer's previous price. Use a fresh data directory for a new campaign.
 
-1. Enter a goal and generate a draft. Inspect the two persona offers and eligible audience. Override either discount or keep the AI suggestions, then save any edits.
+1. Review Stripe subscribers, choose monthly or annual personas and a 7-, 14-, or 30-day cancellation window, then set discounts or keep the AI suggestions. Generate and review the draft before opening billing and approval.
 2. Approve, then use **Create offer link** for an eligible subscriber. Sharing is manual. Opening the link shows a confirmation page. **Continue to Stripe** checks current consent and starts Checkout with the existing Stripe customer and previous plan currency.
 3. Complete Stripe test Checkout with a Stripe test card or an eligible saved test card. The dashboard increments only on signed, paid subscription Checkout events matching a recorded campaign session.
 4. In the same sandbox, run `node --env-file=.env setup-billing.js` once and restart the app to enable the synthetic Vogue billing account. One verified recovery reports one $2 unit to its Stripe meter. **Refresh Stripe invoice preview** reconciles saved verified conversions and shows the upcoming test invoice. Meter aggregation can take a moment.
@@ -15,7 +15,7 @@ For local webhooks, forward `checkout.session.completed` and `checkout.session.a
 
 ## Partner UI contract
 
-Frontend files live in public/. The backend returns full campaign state on GET /api/campaign (null before the first draft), POST /api/campaign (JSON body {goal, discounts?}), and POST /api/campaign/approve (JSON body {}). POST /api/campaign/offers accepts {discounts: {monthly,annual}} and updates a draft. Each optional discount is an integer from 1 to 20 or null for the AI recommendation. Campaign responses include an offers object keyed by persona and the persona and applied discount on each recipient. POST /api/campaign/checkout accepts JSON {customerId} and returns {url}. Errors return {error}.
+Frontend files live in public/. GET /api/audience returns synthetic subscribers and eligibility. GET /api/campaign/billing-options reports whether recovery billing is configured. POST /api/campaign accepts an optional segment with personas and days. The backend returns full campaign state on GET /api/campaign (null before the first draft), POST /api/campaign (JSON body {goal, discounts?}), and POST /api/campaign/approve (JSON body {}). POST /api/campaign/offers accepts {discounts: {monthly,annual}} and updates a draft. Each optional discount is an integer from 1 to 20 or null for the AI recommendation. Campaign responses include an offers object keyed by persona and the persona and applied discount on each recipient. POST /api/campaign/checkout accepts JSON {customerId} and returns {url}. Errors return {error}.
 
 Example campaign state for fixture-based UI work:
 

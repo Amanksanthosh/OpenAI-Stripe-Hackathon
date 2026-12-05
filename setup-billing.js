@@ -23,7 +23,7 @@ try {
     });
     const customer = await create('/customers', 'customer', {
       name: 'Vogue (synthetic demo merchant)', email: 'vogue-billing@example.invalid',
-      'metadata[campaignos_demo]': 'true'
+      'metadata[campaignos_demo]': 'true', 'metadata[campaignos_role]': 'merchant'
     });
     const subscription = await create('/subscriptions', 'subscription', {
       customer: customer.id, 'items[0][price]': price.id, collection_method: 'send_invoice',

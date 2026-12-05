@@ -82,6 +82,12 @@ createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
       return res.end(body);
     }
+    if (path === '/api/audience' && req.method === 'GET') return json(res, 200, await service.audience());
+    if (path === '/api/campaign/billing-options' && req.method === 'GET') return json(res, 200, {
+      mode: billing ? 'recovery' : null,
+      recoveryFee: billing?.unitAmount ?? null,
+      currency: billing?.currency ?? null
+    });
     if (path === '/api/campaign/billing' && req.method === 'GET') return json(res, 200, billing ? await billing.preview() : null);
     if (path === '/api/campaign' && req.method === 'GET') return json(res, 200, await service.read());
     if (req.method === 'POST' && ['/api/campaign', '/api/campaign/approve', '/api/campaign/checkout', '/api/campaign/offers', '/api/campaign/claim-link', '/api/campaign/billing'].includes(path)) {
@@ -93,7 +99,7 @@ createServer(async (req, res) => {
       const raw = await readBody(req, 8192);
       let data;
       try { data = JSON.parse(raw); } catch { throw new AppError(400, 'Invalid JSON body.'); }
-      if (path === '/api/campaign') return json(res, 200, await service.draft(data?.goal, data?.discounts));
+      if (path === '/api/campaign') return json(res, 200, await service.draft(data?.goal, data?.discounts, data?.segment));
       if (path === '/api/campaign/offers') return json(res, 200, await service.updateOffers(data?.discounts));
       if (path === '/api/campaign/billing') return json(res, 200, await service.syncBilling());
       if (path === '/api/campaign/claim-link') return json(res, 200, await service.claimLink(data?.customerId));
